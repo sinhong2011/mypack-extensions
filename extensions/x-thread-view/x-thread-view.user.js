@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.4
+// @version      0.12.5
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -27,9 +27,9 @@
  *  - "Go to reply" closes the panels and shows that reply where it is on
  *    the page, highlighted.
  *  - A "Replies" bar and an end mark say where the replies start and end.
- *  - Photos open in a soft glass viewer over the panels (rounded image,
- *    frosted controls, arrows, count), not on X's photo page. Esc closes
- *    the top layer; ⌘/Ctrl-click opens normally.
+ *  - Photos (timeline or in a drawer) open in the soft glass viewer over
+ *    the page (rounded image, frosted controls). Esc closes the top layer;
+ *    ⌘/Ctrl-click keeps X's own photo page.
  *
  * Data: X loads a post with the GraphQL call "TweetDetail". The script
  * keeps the page's own request (its headers, signature included) and asks
@@ -209,6 +209,19 @@
     var m = /\/status\/(\d+)/.exec(String(href || ''));
     return m ? m[1] : '';
   }
+  // photoIndexFromHref: X's /status/<id>/photo/N links are 1-based.
+  function photoIndexFromHref(href) {
+    var m = /\/photo\/(\d+)/.exec(String(href || ''));
+    return m ? Math.max(0, parseInt(m[1], 10) - 1) : 0;
+  }
+
+  // mediaUrlOf strips a pbs name= size so openViewer can ask for large.
+  function mediaUrlOf(url) {
+    var u = String(url || '');
+    if (!u) return '';
+    return u.replace(/([?&])name=[^&]*/g, '$1').replace(/[?&]$/, '').replace(/\?&/, '?');
+  }
+
 
 
   // Drawer math (pure; snap / dismiss / rubber-band).
@@ -364,7 +377,7 @@
   if (typeof document === 'undefined') {
     if (typeof module === 'object' && module.exports) {
       module.exports = {
-        parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf,
+        parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf, photoIndexFromHref: photoIndexFromHref, mediaUrlOf: mediaUrlOf,
         snapHeights: snapHeights, snapPoints: snapPoints, nearestSnap: nearestSnap, shouldDismiss: shouldDismiss,
         rubberBand: rubberBand, dragOffset: dragOffset,
         stackPose: stackPose, poseTransform: poseTransform, normalizePlacement: normalizePlacement,
@@ -1482,6 +1495,59 @@ box-shadow:var(--lift)}\
 
   // ---- photos zoom out of their thumbnail, over the levels ---------------------------
 
+  // From an X timeline/status article: collect photo URLs and open the soft
+  // glass viewer (not X's /photo left+right page). clicked is the photo node
+  // or an a[href*="/photo/"].
+  function openPhotosFromArticle(art, clicked) {
+    if (!art) return false;
+    var id = articleStatus(art);
+    var shots = [];
+    var thumb = null;
+    var at = 0;
+    var nodes = art.querySelectorAll('[data-testid="tweetPhoto"] img');
+    var i, n, url, href, link, si;
+    for (i = 0; i < nodes.length; i++) {
+      n = nodes[i];
+      url = mediaUrlOf(n.currentSrc || n.src || '');
+      if (!url || url.indexOf('blob:') === 0) continue;
+      shots.push({ url: url, from: id });
+    }
+    if (!shots.length) {
+      n = (clicked && clicked.tagName === 'IMG') ? clicked : (clicked && clicked.querySelector && clicked.querySelector('img'));
+      url = n && mediaUrlOf(n.currentSrc || n.src || '');
+      if (url && url.indexOf('blob:') !== 0) {
+        shots.push({ url: url, from: id });
+        thumb = n;
+      }
+    }
+    if (!shots.length) return false;
+    link = clicked && clicked.closest ? clicked.closest('a[href*="/photo/"]') : null;
+    href = (link && link.getAttribute('href')) || '';
+    if (!href && clicked && clicked.getAttribute) href = clicked.getAttribute('href') || '';
+    at = photoIndexFromHref(href);
+    if (at >= shots.length) at = 0;
+    if (clicked) {
+      thumb = (clicked.tagName === 'IMG' ? clicked : null) || (clicked.querySelector && clicked.querySelector('img')) || (nodes[at] || null);
+    } else {
+      thumb = nodes[at] || null;
+    }
+    if (!href && thumb) {
+      si = 0;
+      for (i = 0; i < nodes.length; i++) {
+        url = mediaUrlOf(nodes[i].currentSrc || nodes[i].src || '');
+        if (!url || url.indexOf('blob:') === 0) continue;
+        if (nodes[i] === thumb || (thumb.contains && (nodes[i].contains(thumb) || thumb.contains(nodes[i])))) {
+          at = si;
+          break;
+        }
+        si++;
+      }
+    }
+    ensureStyle();
+    openViewer(shots, at, thumb);
+    return true;
+  }
+
   function closeViewer() {
     var v = viewer;
     viewer = null;
@@ -1559,6 +1625,17 @@ box-shadow:var(--lift)}\
     if (!art || (layer && layer.root.contains(art))) return;
     var id = articleStatus(art);
     if (!id) return;
+    // Photos: soft glass viewer from DOM URLs (no TweetDetail tpl needed).
+    // meta/ctrl-click filtered above so X's /photo page still works.
+    var photoHit = e.target.closest('[data-testid="tweetPhoto"], a[href*="/photo/"]');
+    if (photoHit) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!openPhotosFromArticle(art, photoHit)) {
+        if (tpl || cache[id]) openSheet(id, art);
+      }
+      return;
+    }
     // Until X's request for a post has been seen once, there is nothing to
     // ask X with: X opens this one, and the next ones open here.
     if (!tpl && !cache[id]) return;
@@ -1574,7 +1651,7 @@ box-shadow:var(--lift)}\
     // A click on a post opens it full screen, over the page (not the post
     // a post's page is about: that one is already open).
     if (id === pageStatus()) return;
-    if (e.target.closest('a,button,[role="button"],[role="menu"],[role="group"],video,[data-testid="tweetPhoto"],[data-testid="card.wrapper"],[data-engagement-action],[data-post-avatar],[data-slot],input,textarea,.xtv-hrp')) return;
+    if (e.target.closest('a,button,[role="button"],[role="menu"],[role="group"],video,[data-testid="card.wrapper"],[data-engagement-action],[data-post-avatar],[data-slot],input,textarea,.xtv-hrp')) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     openSheet(id, art);

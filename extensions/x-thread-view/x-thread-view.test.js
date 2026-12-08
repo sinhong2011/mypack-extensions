@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseDetail, renderText, statusIdOf, snapHeights, snapPoints, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, normalizePlacement, normalizeSnapPref, resolveDefaultSnap, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
+const { parseDetail, renderText, statusIdOf, photoIndexFromHref, mediaUrlOf, snapHeights, snapPoints, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, normalizePlacement, normalizeSnapPref, resolveDefaultSnap, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
 
 let clock = Date.UTC(2026, 0, 1);
 function tweet(id, handle, text, extra) {
@@ -224,4 +224,16 @@ test('side snap widths stay a floating panel with room on the opposite edge', ()
   assert.strictEqual(side.threeQuarters, 520);
   assert.strictEqual(side.full, 640);
   assert.ok(1600 - side.full > 16 * 2);
+});
+
+test('photoIndexFromHref is 1-based from /photo/N', () => {
+  assert.equal(photoIndexFromHref('/user/status/1/photo/1'), 0);
+  assert.equal(photoIndexFromHref('https://x.com/a/status/9/photo/3'), 2);
+  assert.equal(photoIndexFromHref('/status/1'), 0);
+});
+
+test('mediaUrlOf strips pbs name= size', () => {
+  assert.equal(mediaUrlOf('https://pbs.twimg.com/media/ABC?format=jpg&name=small'), 'https://pbs.twimg.com/media/ABC?format=jpg');
+  assert.equal(mediaUrlOf('https://pbs.twimg.com/media/ABC.jpg'), 'https://pbs.twimg.com/media/ABC.jpg');
+  assert.equal(mediaUrlOf(''), '');
 });
