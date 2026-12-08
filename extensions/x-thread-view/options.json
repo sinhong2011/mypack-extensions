@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "options": [
+    {
+      "key": "placement",
+      "type": "select",
+      "label": "Drawer side",
+      "description": "Where the thread drawer opens from. Default is a floating card on the right.",
+      "default": "right",
+      "choices": [
+        {
+          "value": "bottom",
+          "label": "Bottom"
+        },
+        {
+          "value": "left",
+          "label": "Left"
+        },
+        {
+          "value": "right",
+          "label": "Right"
+        }
+      ]
+    },
+    {
+      "key": "defaultSnap",
+      "type": "select",
+      "label": "Default drawer size",
+      "description": "Size when a thread drawer opens. Right/left stay full height between top and bottom insets; this picks the side width, or the bottom height. 75% is available.",
+      "default": "full",
+      "choices": [
+        {
+          "value": "half",
+          "label": "Half"
+        },
+        {
+          "value": "three-quarters",
+          "label": "Three quarters (75%)"
+        },
+        {
+          "value": "full",
+          "label": "Full"
+        }
+      ]
+    },
+    {
+      "key": "glassBlur",
+      "type": "boolean",
+      "label": "Glass blur",
+      "description": "Frosted glass on the drawer panel, and a blurred scrim so the page shows through the inset gaps.",
+      "default": true
+    }
+  ]
+}

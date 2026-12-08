@@ -35,3 +35,21 @@ The check cannot tell what a script does. Before merging, a maintainer reads the
   as the page does, as X Thread View does, but never send them elsewhere.
 
 When it is merged, the Hub list on the `hub` branch updates by itself (see the README).
+
+## Options (settings UI in MyPack)
+
+An extension can declare Chrome-like options. MyPack shows them in **Extensions → details → Options**
+as native controls (toggle, select, text). Values are shared across apps and feed `GM_getValue` for those keys.
+
+Declare the schema either:
+
+1. A sibling `options.json` and `@resource mypack-options options.json` (preferred for this repo), or
+2. Inline JSON: `// @mypack-options {"schemaVersion":1,"options":[…]}`.
+
+Schema version **1** fields per option: `key`, `type` (`boolean` | `string` | `number` | `select`), `label`,
+optional `description`, `default`, and for `select` a `choices` array of `{value,label}`.
+
+Scripts that read options must `@grant GM_getValue` (and `GM_setValue` if they write them).
+Users reopen apps after changing options in MyPack.
+
+See `extensions/x-thread-view/options.json` for an example (`placement`, `defaultSnap`, `glassBlur`).

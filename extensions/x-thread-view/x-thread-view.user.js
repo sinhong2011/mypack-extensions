@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.9.1
-// @description  Open posts and their nested replies full screen over the page, in X's look and icons, without leaving where you are.
+// @version      0.12.4
+// @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
 // @run-at       document-start
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @resource     mypack-options options.json
 // ==/UserScript==
 
 /*
@@ -15,18 +17,19 @@
  * panel over the page instead, in X's own look, the way Hong Kong forums
  * open a post's replies:
  *
- *  - A post's 💬 N count shows its replies: they open in a panel, and the
+ *  - A post's 💬 N count shows its replies: they open in a bottom drawer, and the
  *    page, its route and scroll stay. (With no replies it does what X
  *    does.) Writing a reply moves to a ↩ in the post's header.
  *  - On a post's page a click on a reply opens it the same way.
- *  - In a panel, each post's 💬 N opens its replies in a new panel on top;
+ *  - In a drawer, each post's 💬 N opens its replies in a new drawer on top;
  *    the ones below stay, stepped back, so you see how deep you are, and
  *    closing the top one shows the one below as you left it.
  *  - "Go to reply" closes the panels and shows that reply where it is on
  *    the page, highlighted.
  *  - A "Replies" bar and an end mark say where the replies start and end.
- *  - Photos open in a viewer over the panels (arrows, count), not on X's
- *    photo page. Esc closes the top layer; ⌘/Ctrl-click opens normally.
+ *  - Photos open in a soft glass viewer over the panels (rounded image,
+ *    frosted controls, arrows, count), not on X's photo page. Esc closes
+ *    the top layer; ⌘/Ctrl-click opens normally.
  *
  * Data: X loads a post with the GraphQL call "TweetDetail". The script
  * keeps the page's own request (its headers, signature included) and asks
@@ -207,9 +210,167 @@
     return m ? m[1] : '';
   }
 
+
+  // Drawer math (pure; snap / dismiss / rubber-band).
+  // Bottom drawer snaps: half, about 75%, and nearly full (viewport minus 6rem).
+  // Side drawer snaps are widths, capped so the floating card keeps a gap on
+  // the opposite edge (never a full-bleed side sheet).
+  var DRAWER_FULL_INSET_REM = 6;
+  var DISMISS_MIN_PX = 96;
+  var DISMISS_RATIO = 0.28;
+  var SIDE_HALF_MAX = 400;
+  var SIDE_THREE_MAX = 520;
+  var SIDE_FULL_MAX = 640;
+
+  function uniqueSorted(list) {
+    var sorted = list.slice().sort(function (a, b) { return a - b; });
+    var out = [];
+    for (var i = 0; i < sorted.length; i++) {
+      if (!out.length || out[out.length - 1] !== sorted[i]) out.push(sorted[i]);
+    }
+    return out;
+  }
+
+  function clampSnap(value, full) {
+    value = Math.max(96, value);
+    if (value > full) value = full;
+    return value;
+  }
+
+  function snapPoints(viewport, remPx, axis) {
+    remPx = remPx || 16;
+    var full = Math.max(120, Math.round(viewport - DRAWER_FULL_INSET_REM * remPx));
+    var half = Math.round(viewport * 0.5);
+    var three = Math.round(viewport * 0.75);
+    if (axis === 'x') {
+      half = Math.min(half, SIDE_HALF_MAX);
+      three = Math.min(three, SIDE_THREE_MAX);
+      full = Math.min(full, SIDE_FULL_MAX);
+    }
+    half = clampSnap(half, full);
+    three = clampSnap(three, full);
+    if (three < half) three = half;
+    return {
+      half: half,
+      threeQuarters: three,
+      full: full,
+      list: uniqueSorted([half, three, full])
+    };
+  }
+
+  function snapHeights(vh, remPx, axis) {
+    return snapPoints(vh, remPx, axis).list;
+  }
+
+  function normalizeSnapPref(prefer) {
+    var p = String(prefer == null ? '' : prefer).toLowerCase().replace(/_/g, '-');
+    if (p === 'half') return 'half';
+    if (p === 'three-quarters' || p === 'threequarters' || p === '75' || p === '0.75') return 'three-quarters';
+    if (p === 'full' || p === 'nearly-full') return 'full';
+    return 'full';
+  }
+
+  function resolveDefaultSnap(prefer, points) {
+    var p = normalizeSnapPref(prefer);
+    if (p === 'half') return points.half;
+    if (p === 'three-quarters') return points.threeQuarters;
+    return points.full;
+  }
+
+  function nearestSnap(height, snaps) {
+    if (!snaps || !snaps.length) return height;
+    var best = snaps[0], d = Math.abs(height - best);
+    for (var i = 1; i < snaps.length; i++) {
+      var di = Math.abs(height - snaps[i]);
+      if (di < d) { d = di; best = snaps[i]; }
+    }
+    return best;
+  }
+
+  // shouldDismiss: a downward drag past a floor closes that level.
+  function shouldDismiss(dy, height) {
+    if (!(dy > 0) || !(height > 0)) return false;
+    return dy >= Math.max(DISMISS_MIN_PX, height * DISMISS_RATIO);
+  }
+
+  // rubberBand: travel past an edge shrinks, so the sheet feels springy.
+  function rubberBand(overshoot, dim) {
+    if (!(overshoot > 0)) return 0;
+    dim = dim || 240;
+    return overshoot * dim / (dim + overshoot);
+  }
+
+  // dragOffset maps a raw finger delta to a sheet translateY: free
+  // downward, rubber-banded upward (past the expanded edge).
+  function dragOffset(dy) {
+    if (dy >= 0) return dy;
+    return -rubberBand(-dy, 180);
+  }
+
+  // Nested stack (pure), as shadcn's nested drawers: each drawer in front
+  // scales the ones behind down by 5% about their bottom edge and lifts
+  // them by 1rem, so a strip of each rounded top shows above the front one.
+  // progress (0..1) is how far the front drawer has been swiped down: the
+  // stack behind comes forward with it.
+  var STACK_STEP = 0.05;
+  var STACK_PEEK = 22;
+  var STACK_MIN_SCALE = 0.84;
+
+  function stackPose(depth, height, frontHeight, progress) {
+    var d = Math.max(0, (depth || 0) - Math.max(0, Math.min(1, progress || 0)));
+    if (d <= 0.001) return { depth: 0, scale: 1, lift: 0, content: 1 };
+    var scale = Math.max(STACK_MIN_SCALE, 1 - d * STACK_STEP);
+    var h = height || 0;
+    var front = frontHeight == null ? h : frontHeight;
+    var shorter = Math.max(0, front - h);
+    var lift = (1 - scale) * h + d * STACK_PEEK + shorter * Math.min(1, d);
+    return { depth: d, scale: scale, lift: lift, content: Math.max(0, 1 - d) };
+  }
+
+  // axis: 'y' (bottom) or 'x' with sign +1 (right) or -1 (left).
+  function poseTransform(pose, drag, axis, sign) {
+    var off = Math.round((-(pose ? pose.lift : 0) + (drag || 0)) * 10) / 10;
+    var sc = Math.round((pose ? pose.scale : 1) * 10000) / 10000;
+    if (axis === 'x') {
+      var s = sign == null ? 1 : sign;
+      return 'translate3d(' + (off * s) + 'px,0,0) scale(' + sc + ')';
+    }
+    return 'translate3d(0,' + off + 'px,0) scale(' + sc + ')';
+  }
+
+  function normalizePlacement(v) {
+    v = String(v || 'right').toLowerCase();
+    if (v === 'left' || v === 'right' || v === 'bottom') return v;
+    return 'right';
+  }
+
+  function readOpt(key, fallback) {
+    try {
+      if (typeof GM_getValue === 'function') {
+        var v = GM_getValue(key, fallback);
+        return v == null ? fallback : v;
+      }
+    } catch (e) {}
+    return fallback;
+  }
+
+  function readBoolOpt(key, fallback) {
+    var v = readOpt(key, fallback);
+    if (v === false || v === 'false' || v === 0 || v === '0') return false;
+    if (v === true || v === 'true' || v === 1 || v === '1') return true;
+    return !!fallback;
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module === 'object' && module.exports) {
-      module.exports = { parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf };
+      module.exports = {
+        parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf,
+        snapHeights: snapHeights, snapPoints: snapPoints, nearestSnap: nearestSnap, shouldDismiss: shouldDismiss,
+        rubberBand: rubberBand, dragOffset: dragOffset,
+        stackPose: stackPose, poseTransform: poseTransform, normalizePlacement: normalizePlacement,
+        normalizeSnapPref: normalizeSnapPref, resolveDefaultSnap: resolveDefaultSnap,
+        DRAWER_FULL_INSET_REM: DRAWER_FULL_INSET_REM, DISMISS_MIN_PX: DISMISS_MIN_PX, DISMISS_RATIO: DISMISS_RATIO
+      };
     }
     return;
   }
@@ -429,35 +590,67 @@
   }
 
   var CSS = '\
-.xtv-layer{position:fixed;inset:0;z-index:2147483000;overflow:hidden}\
-.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--bar:rgba(255,255,255,.85);--skel:rgba(15,20,25,.06);\
-position:absolute;inset:0;background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:hidden;will-change:transform;\
-font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;box-shadow:-10px 0 30px rgba(0,0,0,.18)}\
-.xtv-dlg.dim{--bg:#15202b;--fg:#f7f9f9;--sub:#8b98a5;--line:#38444d;--thread:#38444d;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--bar:rgba(21,32,43,.75);--skel:rgba(255,255,255,.07)}\
-.xtv-dlg.dark{--bg:#000;--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--bar:rgba(0,0,0,.65);--skel:rgba(255,255,255,.07);box-shadow:0 -10px 30px rgba(0,0,0,.6)}\
+.xtv-layer{--xtv-scrim-k:0;position:fixed;inset:0;z-index:2147483000;overflow:visible;background:transparent}\
+.xtv-layer::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:rgba(6,8,12,.16);-webkit-backdrop-filter:blur(22px) saturate(1.35);backdrop-filter:blur(22px) saturate(1.35);opacity:var(--xtv-scrim-k);transition:opacity .45s cubic-bezier(.32,.72,0,1)}\
+.xtv-layer.open{--xtv-scrim-k:1}\
+.xtv-layer>.xtv-dlg{z-index:1}\
+.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--skel:rgba(15,20,25,.06);--xtv-h:calc(100dvh - 6rem);--xtv-w:min(420px,calc(100vw - 2 * var(--xtv-inset)));--xtv-inset:16px;\
+--edge:rgba(15,20,25,.05);--gloss:rgba(255,255,255,.9);--grip:rgba(15,20,25,.16);--lift:0 2px 6px rgba(15,20,25,.06),0 12px 32px rgba(15,20,25,.10),0 32px 80px rgba(15,20,25,.14);\
+position:absolute;left:var(--xtv-inset);right:var(--xtv-inset);bottom:var(--xtv-inset);top:auto;height:var(--xtv-h);max-height:calc(100dvh - 6rem - var(--xtv-inset));\
+background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:visible;\
+border-radius:36px;corner-shape:squircle;border:1px solid var(--edge);\
+transform-origin:50% 100%;\
+font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;\
+box-shadow:var(--lift)}\
+.xtv-dlg.side{height:auto;max-height:none;top:var(--xtv-inset);bottom:var(--xtv-inset);width:var(--xtv-w);max-width:calc(100vw - 2 * var(--xtv-inset))}\
+.xtv-dlg.side-left{left:var(--xtv-inset);right:auto;transform-origin:0 50%}\
+.xtv-dlg.side-right{right:var(--xtv-inset);left:auto;transform-origin:100% 50%}\
+.xtv-grab{position:relative;z-index:3;flex:none;display:flex;justify-content:center;align-items:center;height:22px;padding:4px 0 0;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;transition:opacity .3s cubic-bezier(.32,.72,0,1)}\
+.xtv-grab:active{cursor:grabbing}\
+.xtv-handle{width:96px;height:5px;border-radius:999px;background:var(--grip);transition:background .2s,width .25s cubic-bezier(.32,.72,0,1),height .25s cubic-bezier(.32,.72,0,1)}\
+.xtv-dlg.side .xtv-grab{position:absolute;top:0;bottom:0;width:22px;height:auto;padding:0;z-index:4}\
+.xtv-dlg.side-left .xtv-grab{right:0;left:auto}\
+.xtv-dlg.side-right .xtv-grab{left:0;right:auto}\
+.xtv-dlg.side .xtv-handle{width:5px;height:96px}\
+.xtv-dlg.side[data-swiping] .xtv-handle{height:112px;width:5px}\
+.xtv-grab:hover .xtv-handle{background:var(--sub)}\
+.xtv-dlg[data-swiping] .xtv-handle{width:112px;background:var(--sub)}\
+.xtv-dlg.side[data-swiping] .xtv-handle{width:5px;height:112px}\
+.xtv-dlg[data-swiping]{transition:none}\
+.xtv-dlg.dim{--fg:#f7f9f9;--sub:#8b98a5;--line:#38444d;--thread:#38444d;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
+--bg:#1e2732;--edge:rgba(255,255,255,.06);--gloss:rgba(255,255,255,.12);--grip:rgba(255,255,255,.22);--lift:0 2px 8px rgba(0,0,0,.30),0 16px 40px rgba(0,0,0,.38),0 40px 96px rgba(0,0,0,.34)}\
+.xtv-dlg.dark{--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
+--bg:#16181c;--edge:rgba(255,255,255,.07);--gloss:rgba(255,255,255,.14);--grip:rgba(255,255,255,.22);--lift:0 2px 8px rgba(0,0,0,.40),0 16px 44px rgba(0,0,0,.50),0 40px 110px rgba(0,0,0,.45)}\
+.xtv-dlg.glass{background:transparent;--xtv-glass-bg:rgba(255,255,255,.82)}\
+.xtv-dlg.glass.dim{--xtv-glass-bg:rgba(30,39,50,.84)}\
+.xtv-dlg.glass.dark{--xtv-glass-bg:rgba(22,24,28,.86)}\
+.xtv-dlg.glass::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;background:var(--xtv-glass-bg);-webkit-backdrop-filter:blur(28px) saturate(1.45);backdrop-filter:blur(28px) saturate(1.45)}\
+.xtv-dlg.glass>.xtv-body{position:relative;z-index:1}\
 .xtv-dlg.under{pointer-events:none}\
-.xtv-shade{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .34s cubic-bezier(.2,.8,.2,1)}\
-.xtv-dlg.under .xtv-shade{opacity:.35}\
-.xtv-col{max-width:600px;margin:0 auto;min-height:100%;border-left:1px solid var(--line);border-right:1px solid var(--line)}\
-@media (max-width:640px){.xtv-col{border:0}}\
+.xtv-dlg.under>.xtv-grab{opacity:0}\
+.xtv-body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;border-radius:inherit;transition:opacity .3s cubic-bezier(.32,.72,0,1);overflow:hidden}\
+.xtv-dlg.side-left .xtv-body{padding-right:8px}\
+.xtv-dlg.side-right .xtv-body{padding-left:8px}\
+.xtv-dlg.under>.xtv-body{opacity:0}\
+.xtv-col{max-width:600px;margin:0 auto;min-height:100%}\
 .xtv-dlg a{color:var(--accent);text-decoration:none}.xtv-dlg a:hover{text-decoration:underline}\
-.xtv-top{display:flex;align-items:center;gap:20px;height:53px;padding:0 16px;position:sticky;top:0;z-index:2;background:var(--bar);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}\
+.xtv-top{display:flex;align-items:center;gap:20px;height:53px;padding:0 16px;flex:none;z-index:2;background:transparent;touch-action:none}\
 .xtv-ttl{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}\
 .xtv-ttl h2{margin:0;font-size:20px;line-height:24px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .xtv-crumb{color:var(--sub);font-size:13px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .xtv-ib{appearance:none;border:0;background:transparent;color:var(--fg);width:34px;height:34px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none;transition:background .2s}\
 .xtv-ib:hover{background:var(--btnhover)}\
 .xtv-ib svg{width:20px;height:20px}\
-.xtv-scroll{flex:1;overflow-y:auto;overscroll-behavior:contain}\
+.xtv-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:env(safe-area-inset-bottom,0px)}\
 .xtv-ib svg,.xtv-act svg,.xtv-rp svg,.xtv-hrp svg,.xtv-badge svg,.xtv-light .lb svg{fill:currentColor}\
 .xtv-ib svg[fill=none],.xtv-act svg[fill=none],.xtv-rp svg[fill=none],.xtv-hrp svg[fill=none],.xtv-light .lb svg[fill=none]{fill:none}\
 .xtv-ib svg path[fill="none"],.xtv-act svg path[fill="none"]{fill:none}\
-.xtv-skel{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}\
+.xtv-skel{display:flex;gap:12px;padding:12px 16px}\
 .xtv-skel i{display:block;border-radius:999px;background:linear-gradient(90deg,var(--skel) 25%,rgba(128,128,128,.14) 50%,var(--skel) 75%);background-size:300% 100%;animation:xtv-shim 1.2s ease-in-out infinite}\
 .xtv-skel .a{width:40px;height:40px;flex:none}\
 .xtv-skel .l{display:flex;flex-direction:column;gap:8px;flex:1;padding-top:4px}\
 @keyframes xtv-shim{0%{background-position:100% 0}100%{background-position:0 0}}\
-.xtv-row{display:flex;gap:12px;padding:12px 16px 0;cursor:pointer;transition:background .2s}\
+.xtv-row{display:flex;gap:12px;padding:12px 12px 0;margin:0 8px;border-radius:18px;cursor:pointer;transition:background .2s}\
 .xtv-row:hover{background:var(--hover)}\
 .xtv-rail{display:flex;flex-direction:column;align-items:center;flex:none;width:40px}\
 .xtv-rail .up{width:2px;height:8px;margin:-12px 0 4px;background:var(--thread)}\
@@ -465,7 +658,6 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
 .xtv-rail .down{width:2px;flex:1;min-height:12px;margin-top:4px;background:var(--thread)}\
 .xtv-av{width:40px;height:40px;border-radius:50%;object-fit:cover;background:var(--line);flex:none;display:block}\
 .xtv-main{flex:1;min-width:0;padding-bottom:12px}\
-.xtv-row.last .xtv-main{border-bottom:1px solid var(--line)}\
 .xtv-who{display:flex;gap:4px;align-items:baseline;min-width:0;white-space:nowrap}\
 .xtv-who b{font-weight:700;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}\
 .xtv-who .sub{color:var(--sub);overflow:hidden;text-overflow:ellipsis}\
@@ -504,30 +696,30 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
 .xtv-focal .xtv-text{font-size:17px;line-height:24px}\
 .xtv-focal .xtv-when{color:var(--sub);margin:16px 0 0;font-size:15px}\
 .xtv-focal .xtv-when b{color:var(--fg);font-weight:700}\
-.xtv-focal .xtv-acts{border-top:1px solid var(--line);margin:12px 0 0;max-width:none;padding:0 4px;height:48px;align-items:center}\
+.xtv-focal .xtv-acts{margin:12px 0 0;max-width:none;padding:0 4px;height:48px;align-items:center}\
 .xtv-focal .xtv-foot{margin:0 0 12px}\
 .xtv-reply-to{color:var(--sub);margin:4px 0 0}\
-.xtv-div{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-weight:700;font-size:17px;position:sticky;top:0;background:var(--bg);z-index:1}\
+.xtv-div{display:flex;align-items:center;justify-content:space-between;padding:20px 16px 6px;font-weight:700;font-size:17px}\
 .xtv-div .n{color:var(--sub);font-weight:400;font-size:15px}\
-.xtv-more{display:block;width:100%;appearance:none;border:0;border-bottom:1px solid var(--line);background:none;color:var(--accent);font:inherit;padding:16px;text-align:left;cursor:pointer;transition:background .2s}\
+.xtv-more{display:block;width:auto;appearance:none;border:0;background:none;color:var(--accent);font:inherit;padding:16px;margin:0 8px;border-radius:18px;text-align:left;cursor:pointer;transition:background .2s}\
 .xtv-more:hover{background:var(--hover)}\
 .xtv-end{display:flex;align-items:center;gap:12px;color:var(--sub);font-size:13px;padding:20px 16px 28px}\
-.xtv-end:before,.xtv-end:after{content:"";flex:1;height:1px;background:var(--line)}\
 .xtv-msg{color:var(--sub);text-align:center;padding:40px 16px}\
 .xtv-msg a{display:inline-block;margin-top:12px}\
 .xtv-spin{width:26px;height:26px;margin:40px auto;border-radius:50%;border:3px solid rgba(29,155,240,.2);border-top-color:var(--accent,#1d9bf0);animation:xtv-rot .75s linear infinite}\
 @keyframes xtv-rot{to{transform:rotate(360deg)}}\
 @keyframes xtv-flash{0%,30%{background:rgba(29,155,240,.18)}100%{background:transparent}}\
 .xtv-flash{animation:xtv-flash 1.6s ease-out}\
-.xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center}\
+.xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);display:flex;align-items:center;justify-content:center;padding:24px}\
 @keyframes xtv-fade{from{opacity:0}to{opacity:1}}\
-.xtv-light img{max-width:calc(100vw - 160px);max-height:calc(100vh - 96px);object-fit:contain}\
-.xtv-light .lb{position:absolute;appearance:none;border:0;width:36px;height:36px;border-radius:50%;background:rgba(15,20,25,.75);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s}\
-.xtv-light .lb:hover{background:rgba(39,44,48,.75)}\
+.xtv-light img{max-width:min(920px,calc(100vw - 120px));max-height:calc(100vh - 96px);object-fit:contain;border-radius:24px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08)}\
+.xtv-light .lb{position:absolute;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:rgba(22,24,28,.62);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,transform .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
+.xtv-light .lb:hover{background:rgba(39,44,48,.78);transform:scale(1.04)}\
 .xtv-light .lb svg{width:20px;height:20px}\
-.xtv-light .x{top:12px;left:12px}.xtv-light .p{left:16px;top:50%;margin-top:-18px}.xtv-light .nx{right:16px;top:50%;margin-top:-18px}\
-.xtv-light .ct{position:absolute;top:18px;left:60px;color:#fff;font:600 15px -apple-system,sans-serif}\
-.xtv-light .go{position:absolute;bottom:16px;right:16px;appearance:none;border:0;border-radius:999px;background:rgba(15,20,25,.75);color:#fff;font:600 14px -apple-system,sans-serif;padding:8px 14px;cursor:pointer}';
+.xtv-light .x{top:18px;left:18px}.xtv-light .p{left:18px;top:50%;margin-top:-20px}.xtv-light .nx{right:18px;top:50%;margin-top:-20px}\
+.xtv-light .ct{position:absolute;top:22px;left:70px;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
+.xtv-light .go{position:absolute;bottom:20px;right:20px;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
+.xtv-light .go:hover{background:rgba(39,44,48,.78)}';
 
   var styled = false;
   function ensureStyle() {
@@ -884,7 +1076,7 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
   // ---- full-screen levels: a post opens over the page, its replies push on top ---------
 
   var layer = null;   // { root, theme, overflow }
-  var sheets = [];    // open levels, bottom first: { id, el, body, shade, name, from }
+  var sheets = [];    // open levels, bottom first: { id, el, body, pane, grab, scroll, name, from }
   var viewer = null;  // the photo viewer, when open
 
   function crumb() {
@@ -909,24 +1101,46 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     return box;
   }
 
-  // openSheet shows post id full screen: it rises from the bottom of the
-  // screen, over the page or over the level below (which steps back).
+  // openSheet shows post id in a bottom drawer: it rises from below, over
+  // the page or over the level under it (which steps back). Snap heights
+  // are half the viewport and nearly full (100dvh - 6rem).
   function openSheet(id, from) {
     ensureStyle();
     var prev = sheets[sheets.length - 1];
     if (prev && prev.id === id) return;
+    var placement = normalizePlacement(readOpt('placement', 'right'));
+    var glass = readBoolOpt('glassBlur', true);
     if (!layer) {
       var th = theme();
       var root = el('div', 'xtv-layer');
+      // Click the dimmed page (the layer itself, not the dialog) to close.
+      root.addEventListener('pointerdown', function (e) {
+        if (e.target === root) { e.preventDefault(); closeTop(); }
+      });
       document.body.appendChild(root);
-      layer = { root: root, theme: th, overflow: document.documentElement.style.overflow };
+      layer = { root: root, theme: th, overflow: document.documentElement.style.overflow, placement: placement, glass: glass };
       document.documentElement.style.overflow = 'hidden';
+    } else {
+      placement = layer.placement || placement;
+      glass = layer.glass;
     }
-    var sheet = el('div', 'xtv-dlg ' + layer.theme);
+    var side = placement === 'left' || placement === 'right';
+    var points = viewportSnapPoints(side ? 'x' : 'y');
+    var snaps = points.list;
+    var prefer = String(readOpt('defaultSnap', 'full') || 'full');
+    var snapH = resolveDefaultSnap(prefer, points);
+    var cls = 'xtv-dlg ' + layer.theme + (side ? ' side side-' + placement : '') + (glass ? ' glass' : '');
+    var sheet = el('div', cls);
     sheet.setAttribute('role', 'dialog');
     sheet.setAttribute('aria-modal', 'true');
-    var scroll = el('div', 'xtv-scroll');
-    var col = el('div', 'xtv-col');
+    sheet.setAttribute('data-swipe-direction', placement === 'left' ? 'left' : placement === 'right' ? 'right' : 'down');
+    sheet.setAttribute('data-snap-points', '');
+    if (side) sheet.style.setProperty('--xtv-w', snapH + 'px');
+    else sheet.style.setProperty('--xtv-h', snapH + 'px');
+    if (snapH >= snaps[snaps.length - 1] - 1) sheet.setAttribute('data-expanded', '');
+    var grab = el('div', 'xtv-grab');
+    grab.setAttribute('aria-hidden', 'true');
+    grab.appendChild(el('div', 'xtv-handle'));
     var bar = el('div', 'xtv-top');
     bar.appendChild(button('xtv-ib', I('back'), W_.close, closeTop));
     var ttl = el('div', 'xtv-ttl', '<h2>' + esc(W_.post) + '</h2>');
@@ -937,47 +1151,225 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     open.title = W_.open;
     open.addEventListener('click', function (e) { e.preventDefault(); closeAll(function () { location.assign(open.href); }); });
     bar.appendChild(open);
+    var scroll = el('div', 'xtv-scroll');
+    var col = el('div', 'xtv-col');
     var body = el('div', '');
     body.appendChild(skeleton());
-    col.appendChild(bar);
     col.appendChild(body);
     scroll.appendChild(col);
-    sheet.appendChild(scroll);
-    var shade = el('div', 'xtv-shade');
-    sheet.appendChild(shade);
+    var pane = el('div', 'xtv-body');
+    pane.appendChild(bar);
+    pane.appendChild(scroll);
+    sheet.appendChild(grab);
+    sheet.appendChild(pane);
     layer.root.appendChild(sheet);
-    var s = { id: id, el: sheet, body: body, shade: shade, name: '', from: from || null };
+    var s = { id: id, el: sheet, body: body, pane: pane, grab: grab, scroll: scroll, name: '', from: from || null, snap: snapH, snaps: snaps, placement: placement, axis: side ? 'x' : 'y', sign: placement === 'left' ? -1 : 1 };
     sheets.push(s);
     crumb();
-    // Each level rises from the bottom of the screen into place, over a
-    // dimming page; the level under it steps back.
+    bindDrawer(s);
     if (!prev) {
-      anim(layer.root, [{ backgroundColor: 'rgba(0,0,0,0)' }, { backgroundColor: 'rgba(0,0,0,.4)' }], { duration: RISE, easing: EASE_OUT });
+      layer.root.classList.add('open');
+      layer.root.style.removeProperty('background-color');
     } else {
-      park(prev, true);
+      restack(true);
     }
-    rise(sheet);
+    rise(sheet, placement);
     fill(s, body);
   }
 
-  // rise brings a level up from below the screen to its place.
-  var RISE = 460, SHEET = 'cubic-bezier(.32,.72,0,1)';
-  function rise(sheet) {
-    anim(sheet, [{ transform: 'translateY(100%)' }, { transform: 'translateY(0)' }], { duration: RISE, easing: SHEET });
-  }
-  // sink takes a level back down below the screen.
-  function sink(sheet) {
-    return anim(sheet, [{ transform: 'translateY(0)' }, { transform: 'translateY(100%)' }], { duration: 300, easing: EASE_OUT });
+  function viewportSnapPoints(axis) {
+    var rem = 16;
+    try {
+      rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    } catch (e) {}
+    if (axis === 'x') {
+      var vw = window.innerWidth || document.documentElement.clientWidth || 800;
+      return snapPoints(vw, rem, 'x');
+    }
+    var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    return snapPoints(vh, rem, 'y');
   }
 
-  // park steps the level under the top one back (smaller, dimmed), or forward.
-  function park(s, under) {
-    var a = under ? 'scale(1)' : 'scale(.94)', b = under ? 'scale(.94)' : 'scale(1)';
-    s.el.style.transform = b;
-    s.el.classList.toggle('under', under);
-    s.el.setAttribute('aria-hidden', under ? 'true' : 'false');
-    s.el.style.transformOrigin = '50% 0';
-    anim(s.el, [{ transform: a }, { transform: b }], { duration: under ? RISE : 300, easing: under ? SHEET : EASE_OUT });
+  function viewportSnaps(axis) {
+    return viewportSnapPoints(axis).list;
+  }
+
+  // rise brings a level in from its edge to its place.
+  var RISE = 500, SHEET = 'cubic-bezier(.32,.72,0,1)', SETTLE = 'cubic-bezier(.22,1,.36,1)';
+  function rise(sheet, placement) {
+    var from = 'translate3d(0,100%,0)';
+    if (placement === 'left') from = 'translate3d(-100%,0,0)';
+    else if (placement === 'right') from = 'translate3d(100%,0,0)';
+    anim(sheet, [{ transform: from }, { transform: 'translate3d(0,0,0) scale(1)' }], { duration: RISE, easing: SHEET });
+  }
+  // sink takes a level back out past its edge.
+  function sink(sheet, placement) {
+    var from = sheet.style.transform || 'translate3d(0,0,0) scale(1)';
+    var to = 'translate3d(0,calc(100% + 2rem),0)';
+    if (placement === 'left') to = 'translate3d(calc(-100% - 2rem),0,0)';
+    else if (placement === 'right') to = 'translate3d(calc(100% + 2rem),0,0)';
+    return anim(sheet, [{ transform: from }, { transform: to }], { duration: 360, easing: SHEET });
+  }
+
+  function scrimFor(l, k) {
+    var th = l ? l.theme : 'light';
+    var base = th === 'light' ? 0.28 : th === 'dim' ? 0.36 : 0.5;
+    return 'rgba(0,0,0,' + (Math.round(base * k * 1000) / 1000) + ')';
+  }
+  // scrim: the overlay colour at opacity k (1 = open). Softer than a flat
+  // black dim, with a blur on the layer, the way shadcn's overlay reads.
+  function scrim(k) {
+    return scrimFor(layer, k);
+  }
+
+  function setSnap(s, height, animate) {
+    var axis = s.axis || 'y';
+    var snaps = s.snaps || viewportSnaps(axis);
+    var h = nearestSnap(height, snaps);
+    s.snap = h;
+    s.snaps = snaps;
+    var full = snaps[snaps.length - 1];
+    if (h >= full - 1) s.el.setAttribute('data-expanded', '');
+    else s.el.removeAttribute('data-expanded');
+    var prop = axis === 'x' ? '--xtv-w' : '--xtv-h';
+    var cssProp = axis === 'x' ? 'width' : 'height';
+    if (animate && !RM && s.el.animate) {
+      var box = s.el.getBoundingClientRect();
+      var prev = (axis === 'x' ? box.width : box.height) || h;
+      s.el.style.setProperty(prop, h + 'px');
+      var frames = [{}, {}];
+      frames[0][cssProp] = prev + 'px';
+      frames[1][cssProp] = h + 'px';
+      anim(s.el, frames, { duration: 280, easing: SHEET });
+    } else {
+      s.el.style.setProperty(prop, h + 'px');
+    }
+  }
+
+  // restack puts every drawer where the stack wants it: the front one in
+  // place, the ones behind stepped back, scaled and lifted so their rounded
+  // tops peek out. progress follows a swipe down of the front drawer.
+  function restack(animate, progress, keepFront) {
+    var n = sheets.length;
+    if (!n) return;
+    var front = sheets[n - 1];
+    for (var i = 0; i < n; i++) {
+      var s = sheets[i];
+      var depth = n - 1 - i;
+      var pose = stackPose(depth, s.snap, front.snap, depth ? progress : 0);
+      var under = depth > 0;
+      s.el.classList.toggle('under', under);
+      s.el.setAttribute('aria-hidden', under ? 'true' : 'false');
+      if (under) s.el.setAttribute('data-nested-drawer-open', '');
+      else s.el.removeAttribute('data-nested-drawer-open');
+      var next = poseTransform(pose, 0, s.axis || 'y', s.sign == null ? 1 : s.sign);
+      var before = s.el.style.transform || 'translate3d(0,0,0) scale(1)';
+      if (keepFront && i === n - 1) continue; // the front one is being dragged
+      s.el.style.transform = next;
+      s.pose = pose;
+      var shown = String(Math.round(pose.content * 1000) / 1000);
+      if (s.pane) s.pane.style.opacity = shown;
+      if (s.grab) s.grab.style.opacity = shown;
+      if (animate && before !== next) {
+        anim(s.el, [{ transform: before }, { transform: next }], { duration: under ? RISE : 380, easing: SHEET });
+      }
+    }
+  }
+
+  // bindDrawer: swipe handle + top bar. Drag toward the outside edge to
+  // dismiss / change snap. Interactive controls in the top bar are skipped
+  // so back / open keep their click (pointer capture must not steal them).
+  function bindDrawer(s) {
+    var sheet = s.el;
+    var grab = sheet.querySelector('.xtv-grab');
+    var bar = sheet.querySelector('.xtv-top');
+    var scroll = s.scroll;
+    var axis = s.axis || 'y';
+    var sign = s.sign == null ? 1 : s.sign; // left: -1 (outward = negative x)
+    var drag = null;
+
+    function clientPos(e) {
+      if (axis === 'x') {
+        return e.clientX != null ? e.clientX : (e.touches && e.touches[0] && e.touches[0].clientX);
+      }
+      return e.clientY != null ? e.clientY : (e.touches && e.touches[0] && e.touches[0].clientY);
+    }
+    // Map raw pointer delta into outward-positive for dismiss math.
+    function outward(raw) {
+      if (axis === 'x') return raw * sign;
+      return raw;
+    }
+    function xf(off) {
+      return poseTransform(null, off, axis, sign);
+    }
+
+    function onDown(e, fromScroll) {
+      if (e.button != null && e.button !== 0) return;
+      if (sheets[sheets.length - 1] !== s) return;
+      if (viewer) return;
+      if (fromScroll && scroll.scrollTop > 0) return;
+      // Never capture on buttons / links — that ate the back button click.
+      var t = e.target;
+      if (t && t.closest && t.closest('button,a,input,textarea,select,label,[role="button"]')) return;
+      var p0 = clientPos(e);
+      if (p0 == null) return;
+      drag = { p0: p0, d: 0, fromScroll: !!fromScroll, pid: e.pointerId, moved: false };
+      sheet.setAttribute('data-swiping', '');
+      try { if (e.pointerId != null) sheet.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    function onMove(e) {
+      if (!drag) return;
+      var p = clientPos(e);
+      if (p == null) return;
+      var raw = p - drag.p0;
+      var out = outward(raw);
+      if (drag.fromScroll && out < 0) { out = 0; }
+      drag.d = out;
+      drag.moved = drag.moved || Math.abs(out) > 4;
+      var off = dragOffset(out);
+      sheet.style.transform = xf(off);
+      var prog = Math.min(1, Math.max(0, off) / (s.snap || 400));
+      if (sheets.length > 1) restack(false, prog, true);
+      if (layer && sheets[0] === s) {
+        layer.root.style.setProperty('--xtv-scrim-k', String(Math.max(0.35, 1 - prog)));
+      }
+      if (e.cancelable) e.preventDefault();
+    }
+    function onUp() {
+      if (!drag) return;
+      var d = drag.d;
+      var lastOff = dragOffset(d);
+      drag = null;
+      sheet.removeAttribute('data-swiping');
+      var box = sheet.getBoundingClientRect();
+      var h = s.snap || (axis === 'x' ? box.width : box.height);
+      if (shouldDismiss(d, h)) {
+        sheet.style.transform = xf(lastOff);
+        closeTop();
+        return;
+      }
+      var projected = h - d;
+      setSnap(s, projected, true);
+      sheet.style.transform = xf(0);
+      anim(sheet, [{ transform: xf(lastOff) }, { transform: xf(0) }], { duration: 420, easing: SETTLE });
+      if (sheets.length > 1) restack(true, 0);
+      if (layer && sheets.length === 1) layer.root.style.removeProperty('--xtv-scrim-k');
+    }
+
+    function ptrDown(e) { onDown(e, false); }
+    function ptrDownScroll(e) {
+      if (axis !== 'y') return;
+      if (scroll.scrollTop > 0) return;
+      onDown(e, true);
+    }
+    [grab, bar].forEach(function (node) {
+      if (!node) return;
+      node.addEventListener('pointerdown', ptrDown);
+    });
+    scroll.addEventListener('pointerdown', ptrDownScroll);
+    sheet.addEventListener('pointermove', onMove);
+    sheet.addEventListener('pointerup', onUp);
+    sheet.addEventListener('pointercancel', onUp);
   }
 
   // fill loads a panel: the post it answers, the post, "Replies", the
@@ -1056,17 +1448,19 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     if (viewer) { closeViewer(); return; }
     var s = sheets.pop();
     if (!s) return;
+    var place = s.placement || (layer && layer.placement) || 'right';
     if (sheets.length) {
-      park(sheets[sheets.length - 1], false);
+      restack(true, 0);
       crumb();
-      sink(s.el).finished.then(function () { s.el.remove(); });
+      sink(s.el, place).finished.then(function () { s.el.remove(); });
       return;
     }
     var l = layer;
     layer = null;
     document.documentElement.style.overflow = l.overflow;
-    var a = sink(s.el);
-    anim(l.root, [{ backgroundColor: 'rgba(0,0,0,.4)' }, { backgroundColor: 'rgba(0,0,0,0)' }], { duration: 300, easing: EASE_OUT });
+    l.root.classList.remove('open');
+    var a = sink(s.el, place);
+    l.root.style.setProperty('--xtv-scrim-k', '0');
     l.root.style.pointerEvents = 'none';
     a.finished.then(function () { l.root.remove(); });
   }
@@ -1078,6 +1472,7 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     layer = null;
     sheets = [];
     document.documentElement.style.overflow = l.overflow;
+    l.root.classList.remove('open');
     l.root.style.pointerEvents = 'none';
     anim(l.root, [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT }).finished.then(function () {
       l.root.remove();
@@ -1125,7 +1520,7 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     box.go = go;
     document.body.appendChild(box);
     viewer = box;
-    anim(box, [{ backgroundColor: 'rgba(0,0,0,0)' }, { backgroundColor: 'rgba(0,0,0,.9)' }], { duration: 260, easing: EASE });
+    anim(box, [{ backgroundColor: 'rgba(6,8,12,0)' }, { backgroundColor: 'rgba(6,8,12,.42)' }], { duration: 280, easing: EASE });
     // Zoom from the thumbnail once the photo has its size.
     var from = onScreen(thumb);
     var zoom = function () {
@@ -1133,7 +1528,7 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
       if (!from || !to.width) { anim(img, [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE }); return; }
       var sx = from.width / to.width, sy = from.height / to.height;
       var dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
-      anim(img, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '0' }], { duration: 320, easing: EASE });
+      anim(img, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '24px' }], { duration: 320, easing: EASE });
     };
     if (img.complete && img.naturalWidth) zoom(); else img.addEventListener('load', zoom, { once: true });
   }
