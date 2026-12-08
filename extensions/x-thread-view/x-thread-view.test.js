@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseDetail, renderText, statusIdOf, snapHeights, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
+const { parseDetail, renderText, statusIdOf, snapHeights, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, normalizePlacement, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
 
 let clock = Date.UTC(2026, 0, 1);
 function tweet(id, handle, text, extra) {
@@ -190,4 +190,18 @@ test('poseTransform writes translate then scale, and adds a drag offset', () => 
   assert.strictEqual(poseTransform(null, 0), 'translate3d(0,0px,0) scale(1)');
   assert.strictEqual(poseTransform(null, 120), 'translate3d(0,120px,0) scale(1)');
   assert.strictEqual(poseTransform(stackPose(1, 800, 800, 0), 0), 'translate3d(0,-62px,0) scale(0.95)');
+});
+
+test('normalizePlacement accepts bottom/left/right only', () => {
+  assert.strictEqual(normalizePlacement('bottom'), 'bottom');
+  assert.strictEqual(normalizePlacement('LEFT'), 'left');
+  assert.strictEqual(normalizePlacement('right'), 'right');
+  assert.strictEqual(normalizePlacement('nope'), 'bottom');
+  assert.strictEqual(normalizePlacement(''), 'bottom');
+});
+
+test('poseTransform on x axis uses sign for left vs right outward', () => {
+  assert.strictEqual(poseTransform(null, 40, 'x', 1), 'translate3d(40px,0,0) scale(1)');
+  assert.strictEqual(poseTransform(null, 40, 'x', -1), 'translate3d(-40px,0,0) scale(1)');
+  assert.strictEqual(poseTransform(null, 40, 'y'), 'translate3d(0,40px,0) scale(1)');
 });

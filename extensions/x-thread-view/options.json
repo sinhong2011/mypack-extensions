@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "options": [
+    {
+      "key": "placement",
+      "type": "select",
+      "label": "Drawer side",
+      "description": "Where the thread drawer opens from.",
+      "default": "bottom",
+      "choices": [
+        {
+          "value": "bottom",
+          "label": "Bottom"
+        },
+        {
+          "value": "left",
+          "label": "Left"
+        },
+        {
+          "value": "right",
+          "label": "Right"
+        }
+      ]
+    },
+    {
+      "key": "defaultSnap",
+      "type": "select",
+      "label": "Default drawer size",
+      "description": "Size when a thread drawer opens (height for bottom, width for left/right).",
+      "default": "half",
+      "choices": [
+        {
+          "value": "half",
+          "label": "Half"
+        },
+        {
+          "value": "full",
+          "label": "Nearly full"
+        }
+      ]
+    },
+    {
+      "key": "glassBlur",
+      "type": "boolean",
+      "label": "Glass blur",
+      "description": "Frosted glass on the drawer panel (backdrop blur through a translucent sheet).",
+      "default": false
+    }
+  ]
+}

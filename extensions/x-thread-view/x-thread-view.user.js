@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.10.1
-// @description  Open posts and nested replies in bottom drawers over the page, with snap heights and swipe to dismiss, in X's look.
+// @version      0.11.0
+// @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
 // @run-at       document-start
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @resource     mypack-options options.json
 // ==/UserScript==
 
 /*
@@ -273,10 +275,31 @@
     return { depth: d, scale: scale, lift: lift, content: Math.max(0, 1 - d) };
   }
 
-  function poseTransform(pose, dragY) {
-    var y = Math.round((-(pose ? pose.lift : 0) + (dragY || 0)) * 10) / 10;
+  // axis: 'y' (bottom) or 'x' with sign +1 (right) or -1 (left).
+  function poseTransform(pose, drag, axis, sign) {
+    var off = Math.round((-(pose ? pose.lift : 0) + (drag || 0)) * 10) / 10;
     var sc = Math.round((pose ? pose.scale : 1) * 10000) / 10000;
-    return 'translate3d(0,' + y + 'px,0) scale(' + sc + ')';
+    if (axis === 'x') {
+      var s = sign == null ? 1 : sign;
+      return 'translate3d(' + (off * s) + 'px,0,0) scale(' + sc + ')';
+    }
+    return 'translate3d(0,' + off + 'px,0) scale(' + sc + ')';
+  }
+
+  function normalizePlacement(v) {
+    v = String(v || 'bottom').toLowerCase();
+    if (v === 'left' || v === 'right' || v === 'bottom') return v;
+    return 'bottom';
+  }
+
+  function readOpt(key, fallback) {
+    try {
+      if (typeof GM_getValue === 'function') {
+        var v = GM_getValue(key, fallback);
+        return v == null ? fallback : v;
+      }
+    } catch (e) {}
+    return fallback;
   }
 
   if (typeof document === 'undefined') {
@@ -285,7 +308,7 @@
         parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf,
         snapHeights: snapHeights, nearestSnap: nearestSnap, shouldDismiss: shouldDismiss,
         rubberBand: rubberBand, dragOffset: dragOffset,
-        stackPose: stackPose, poseTransform: poseTransform,
+        stackPose: stackPose, poseTransform: poseTransform, normalizePlacement: normalizePlacement,
         DRAWER_FULL_INSET_REM: DRAWER_FULL_INSET_REM, DISMISS_MIN_PX: DISMISS_MIN_PX, DISMISS_RATIO: DISMISS_RATIO
       };
     }
@@ -509,28 +532,41 @@
   var CSS = '\
 .xtv-layer{position:fixed;inset:0;z-index:2147483000;overflow:hidden;background:rgba(0,0,0,0);-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);transition:background .45s cubic-bezier(.32,.72,0,1),backdrop-filter .45s cubic-bezier(.32,.72,0,1),-webkit-backdrop-filter .45s cubic-bezier(.32,.72,0,1)}\
 .xtv-layer.open{background:var(--xtv-scrim,rgba(0,0,0,.3));-webkit-backdrop-filter:blur(6px) saturate(1.2);backdrop-filter:blur(6px) saturate(1.2)}\
-.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--skel:rgba(15,20,25,.06);--xtv-h:calc(100dvh - 6rem);\
---edge:rgba(15,20,25,.08);--gloss:rgba(255,255,255,.9);--grip:rgba(15,20,25,.2);--lift:0 -1px 0 rgba(15,20,25,.04),0 -8px 24px rgba(15,20,25,.08),0 -28px 72px rgba(15,20,25,.18);\
-position:absolute;left:0;right:0;bottom:0;height:var(--xtv-h);max-height:calc(100dvh - 6rem);\
-background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:visible;will-change:transform;\
-border-radius:24px 24px 0 0;border:1px solid var(--edge);border-bottom:0;\
+.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--skel:rgba(15,20,25,.06);--xtv-h:calc(100dvh - 6rem);--xtv-w:min(420px,calc(100vw - 2 * var(--xtv-inset)));--xtv-inset:10px;\
+--edge:rgba(15,20,25,.08);--gloss:rgba(255,255,255,.9);--grip:rgba(15,20,25,.2);--lift:0 0 0 1px rgba(15,20,25,.04),0 8px 28px rgba(15,20,25,.12),0 28px 72px rgba(15,20,25,.18);\
+position:absolute;left:var(--xtv-inset);right:var(--xtv-inset);bottom:var(--xtv-inset);top:auto;height:var(--xtv-h);max-height:calc(100dvh - 6rem - var(--xtv-inset));\
+background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:hidden;will-change:transform;\
+border-radius:24px;border:1px solid var(--edge);\
 transform-origin:50% 100%;\
 font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;\
 box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
-.xtv-dlg:after{content:"";position:absolute;left:-1px;right:-1px;top:100%;height:50vh;background:var(--bg);pointer-events:none}\
+.xtv-dlg.side{height:auto;max-height:none;top:var(--xtv-inset);bottom:var(--xtv-inset);width:var(--xtv-w);max-width:calc(100vw - 2 * var(--xtv-inset))}\
+.xtv-dlg.side-left{left:var(--xtv-inset);right:auto;transform-origin:0 50%}\
+.xtv-dlg.side-right{right:var(--xtv-inset);left:auto;transform-origin:100% 50%}\
 .xtv-grab{position:relative;z-index:3;flex:none;display:flex;justify-content:center;align-items:center;height:22px;padding:4px 0 0;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;transition:opacity .3s cubic-bezier(.32,.72,0,1)}\
 .xtv-grab:active{cursor:grabbing}\
-.xtv-handle{width:96px;height:5px;border-radius:999px;background:var(--grip);transition:background .2s,width .25s cubic-bezier(.32,.72,0,1)}\
+.xtv-handle{width:96px;height:5px;border-radius:999px;background:var(--grip);transition:background .2s,width .25s cubic-bezier(.32,.72,0,1),height .25s cubic-bezier(.32,.72,0,1)}\
+.xtv-dlg.side .xtv-grab{position:absolute;top:0;bottom:0;width:22px;height:auto;padding:0;z-index:4}\
+.xtv-dlg.side-left .xtv-grab{right:0;left:auto}\
+.xtv-dlg.side-right .xtv-grab{left:0;right:auto}\
+.xtv-dlg.side .xtv-handle{width:5px;height:96px}\
+.xtv-dlg.side[data-swiping] .xtv-handle{height:112px;width:5px}\
 .xtv-grab:hover .xtv-handle{background:var(--sub)}\
 .xtv-dlg[data-swiping] .xtv-handle{width:112px;background:var(--sub)}\
+.xtv-dlg.side[data-swiping] .xtv-handle{width:5px;height:112px}\
 .xtv-dlg[data-swiping]{transition:none}\
 .xtv-dlg.dim{--fg:#f7f9f9;--sub:#8b98a5;--line:#38444d;--thread:#38444d;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
---bg:#1e2732;--edge:rgba(255,255,255,.1);--gloss:rgba(255,255,255,.12);--grip:rgba(255,255,255,.28);--lift:0 -10px 30px rgba(0,0,0,.45),0 -30px 80px rgba(0,0,0,.35)}\
+--bg:#1e2732;--edge:rgba(255,255,255,.1);--gloss:rgba(255,255,255,.12);--grip:rgba(255,255,255,.28);--lift:0 10px 30px rgba(0,0,0,.45),0 30px 80px rgba(0,0,0,.35)}\
 .xtv-dlg.dark{--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
---bg:#16181c;--edge:rgba(255,255,255,.16);--gloss:rgba(255,255,255,.14);--grip:rgba(255,255,255,.3);--lift:0 -10px 30px rgba(0,0,0,.7),0 -30px 90px rgba(0,0,0,.5)}\
+--bg:#16181c;--edge:rgba(255,255,255,.16);--gloss:rgba(255,255,255,.14);--grip:rgba(255,255,255,.3);--lift:0 10px 30px rgba(0,0,0,.7),0 30px 90px rgba(0,0,0,.5)}\
+.xtv-dlg.glass{background:color-mix(in srgb,var(--bg) 72%,transparent);-webkit-backdrop-filter:blur(22px) saturate(1.45);backdrop-filter:blur(22px) saturate(1.45)}\
+.xtv-dlg.glass.dim,.xtv-dlg.glass.dark{background:color-mix(in srgb,var(--bg) 68%,transparent)}\
+@supports not (background:color-mix(in srgb,white 50%,transparent)){.xtv-dlg.glass{background:rgba(255,255,255,.78)}.xtv-dlg.glass.dim{background:rgba(30,39,50,.78)}.xtv-dlg.glass.dark{background:rgba(22,24,28,.78)}}\
 .xtv-dlg.under{pointer-events:none}\
 .xtv-dlg.under>.xtv-grab{opacity:0}\
-.xtv-body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;border-radius:inherit;transition:opacity .3s cubic-bezier(.32,.72,0,1)}\
+.xtv-body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;border-radius:inherit;transition:opacity .3s cubic-bezier(.32,.72,0,1);overflow:hidden}\
+.xtv-dlg.side-left .xtv-body{padding-right:8px}\
+.xtv-dlg.side-right .xtv-body{padding-left:8px}\
 .xtv-dlg.under>.xtv-body{opacity:0}\
 .xtv-col{max-width:600px;margin:0 auto;min-height:100%;border-left:1px solid var(--line);border-right:1px solid var(--line)}\
 @media (max-width:640px){.xtv-col{border:0}}\
@@ -1010,21 +1046,36 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     ensureStyle();
     var prev = sheets[sheets.length - 1];
     if (prev && prev.id === id) return;
+    var placement = normalizePlacement(readOpt('placement', 'bottom'));
+    var glass = !!readOpt('glassBlur', false);
     if (!layer) {
       var th = theme();
       var root = el('div', 'xtv-layer');
+      // Click the dimmed page (the layer itself, not the dialog) to close.
+      root.addEventListener('pointerdown', function (e) {
+        if (e.target === root) { e.preventDefault(); closeTop(); }
+      });
       document.body.appendChild(root);
-      layer = { root: root, theme: th, overflow: document.documentElement.style.overflow };
+      layer = { root: root, theme: th, overflow: document.documentElement.style.overflow, placement: placement, glass: glass };
       document.documentElement.style.overflow = 'hidden';
+    } else {
+      placement = layer.placement || placement;
+      glass = layer.glass;
     }
-    var snaps = viewportSnaps();
-    var snapH = snaps[snaps.length - 1]; // open nearly full by default
-    var sheet = el('div', 'xtv-dlg ' + layer.theme);
+    var side = placement === 'left' || placement === 'right';
+    var snaps = side ? viewportSnaps('x') : viewportSnaps('y');
+    var prefer = String(readOpt('defaultSnap', 'half') || 'half');
+    var snapH = (prefer === 'full' || prefer === 'nearly-full')
+      ? snaps[snaps.length - 1]
+      : snaps[0];
+    var cls = 'xtv-dlg ' + layer.theme + (side ? ' side side-' + placement : '') + (glass ? ' glass' : '');
+    var sheet = el('div', cls);
     sheet.setAttribute('role', 'dialog');
     sheet.setAttribute('aria-modal', 'true');
-    sheet.setAttribute('data-swipe-direction', 'down');
+    sheet.setAttribute('data-swipe-direction', placement === 'left' ? 'left' : placement === 'right' ? 'right' : 'down');
     sheet.setAttribute('data-snap-points', '');
-    sheet.style.setProperty('--xtv-h', snapH + 'px');
+    if (side) sheet.style.setProperty('--xtv-w', snapH + 'px');
+    else sheet.style.setProperty('--xtv-h', snapH + 'px');
     if (snapH >= snaps[snaps.length - 1] - 1) sheet.setAttribute('data-expanded', '');
     var grab = el('div', 'xtv-grab');
     grab.setAttribute('aria-hidden', 'true');
@@ -1051,7 +1102,7 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     sheet.appendChild(grab);
     sheet.appendChild(pane);
     layer.root.appendChild(sheet);
-    var s = { id: id, el: sheet, body: body, pane: pane, grab: grab, scroll: scroll, name: '', from: from || null, snap: snapH, snaps: snaps };
+    var s = { id: id, el: sheet, body: body, pane: pane, grab: grab, scroll: scroll, name: '', from: from || null, snap: snapH, snaps: snaps, placement: placement, axis: side ? 'x' : 'y', sign: placement === 'left' ? -1 : 1 };
     sheets.push(s);
     crumb();
     bindDrawer(s);
@@ -1064,29 +1115,38 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     } else {
       restack(true);
     }
-    rise(sheet);
+    rise(sheet, placement);
     fill(s, body);
   }
 
-  function viewportSnaps() {
-    var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+  function viewportSnaps(axis) {
     var rem = 16;
     try {
       rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     } catch (e) {}
+    if (axis === 'x') {
+      var vw = window.innerWidth || document.documentElement.clientWidth || 800;
+      return snapHeights(vw, rem);
+    }
+    var vh = window.innerHeight || document.documentElement.clientHeight || 800;
     return snapHeights(vh, rem);
   }
 
-  // rise brings a level up from below the screen to its place.
+  // rise brings a level in from its edge to its place.
   var RISE = 500, SHEET = 'cubic-bezier(.32,.72,0,1)', SETTLE = 'cubic-bezier(.22,1,.36,1)';
-  function rise(sheet) {
-    anim(sheet, [{ transform: 'translate3d(0,100%,0)' }, { transform: 'translate3d(0,0,0) scale(1)' }], { duration: RISE, easing: SHEET });
+  function rise(sheet, placement) {
+    var from = 'translate3d(0,100%,0)';
+    if (placement === 'left') from = 'translate3d(-100%,0,0)';
+    else if (placement === 'right') from = 'translate3d(100%,0,0)';
+    anim(sheet, [{ transform: from }, { transform: 'translate3d(0,0,0) scale(1)' }], { duration: RISE, easing: SHEET });
   }
-  // sink takes a level back down below the screen.
-  function sink(sheet) {
-    // Starts where the drawer is (a swipe may have pulled it down already).
+  // sink takes a level back out past its edge.
+  function sink(sheet, placement) {
     var from = sheet.style.transform || 'translate3d(0,0,0) scale(1)';
-    return anim(sheet, [{ transform: from }, { transform: 'translate3d(0,calc(100% + 2rem),0)' }], { duration: 360, easing: SHEET });
+    var to = 'translate3d(0,calc(100% + 2rem),0)';
+    if (placement === 'left') to = 'translate3d(calc(-100% - 2rem),0,0)';
+    else if (placement === 'right') to = 'translate3d(calc(100% + 2rem),0,0)';
+    return anim(sheet, [{ transform: from }, { transform: to }], { duration: 360, easing: SHEET });
   }
 
   function scrimFor(l, k) {
@@ -1101,19 +1161,26 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
   }
 
   function setSnap(s, height, animate) {
-    var snaps = s.snaps || viewportSnaps();
+    var axis = s.axis || 'y';
+    var snaps = s.snaps || viewportSnaps(axis);
     var h = nearestSnap(height, snaps);
     s.snap = h;
     s.snaps = snaps;
     var full = snaps[snaps.length - 1];
     if (h >= full - 1) s.el.setAttribute('data-expanded', '');
     else s.el.removeAttribute('data-expanded');
+    var prop = axis === 'x' ? '--xtv-w' : '--xtv-h';
+    var cssProp = axis === 'x' ? 'width' : 'height';
     if (animate && !RM && s.el.animate) {
-      var prev = s.el.getBoundingClientRect().height || h;
-      s.el.style.setProperty('--xtv-h', h + 'px');
-      anim(s.el, [{ height: prev + 'px' }, { height: h + 'px' }], { duration: 280, easing: SHEET });
+      var box = s.el.getBoundingClientRect();
+      var prev = (axis === 'x' ? box.width : box.height) || h;
+      s.el.style.setProperty(prop, h + 'px');
+      var frames = [{}, {}];
+      frames[0][cssProp] = prev + 'px';
+      frames[1][cssProp] = h + 'px';
+      anim(s.el, frames, { duration: 280, easing: SHEET });
     } else {
-      s.el.style.setProperty('--xtv-h', h + 'px');
+      s.el.style.setProperty(prop, h + 'px');
     }
   }
 
@@ -1133,7 +1200,7 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
       s.el.setAttribute('aria-hidden', under ? 'true' : 'false');
       if (under) s.el.setAttribute('data-nested-drawer-open', '');
       else s.el.removeAttribute('data-nested-drawer-open');
-      var next = poseTransform(pose, 0);
+      var next = poseTransform(pose, 0, s.axis || 'y', s.sign == null ? 1 : s.sign);
       var before = s.el.style.transform || 'translate3d(0,0,0) scale(1)';
       if (keepFront && i === n - 1) continue; // the front one is being dragged
       s.el.style.transform = next;
@@ -1147,34 +1214,58 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     }
   }
 
-  // bindDrawer: swipe handle + top bar, drag down to dismiss / change snap.
+  // bindDrawer: swipe handle + top bar. Drag toward the outside edge to
+  // dismiss / change snap. Interactive controls in the top bar are skipped
+  // so back / open keep their click (pointer capture must not steal them).
   function bindDrawer(s) {
     var sheet = s.el;
     var grab = sheet.querySelector('.xtv-grab');
     var bar = sheet.querySelector('.xtv-top');
     var scroll = s.scroll;
+    var axis = s.axis || 'y';
+    var sign = s.sign == null ? 1 : s.sign; // left: -1 (outward = negative x)
     var drag = null;
+
+    function clientPos(e) {
+      if (axis === 'x') {
+        return e.clientX != null ? e.clientX : (e.touches && e.touches[0] && e.touches[0].clientX);
+      }
+      return e.clientY != null ? e.clientY : (e.touches && e.touches[0] && e.touches[0].clientY);
+    }
+    // Map raw pointer delta into outward-positive for dismiss math.
+    function outward(raw) {
+      if (axis === 'x') return raw * sign;
+      return raw;
+    }
+    function xf(off) {
+      return poseTransform(null, off, axis, sign);
+    }
 
     function onDown(e, fromScroll) {
       if (e.button != null && e.button !== 0) return;
       if (sheets[sheets.length - 1] !== s) return;
       if (viewer) return;
       if (fromScroll && scroll.scrollTop > 0) return;
-      var y = e.clientY != null ? e.clientY : (e.touches && e.touches[0] && e.touches[0].clientY);
-      if (y == null) return;
-      drag = { y0: y, dy: 0, fromScroll: !!fromScroll, pid: e.pointerId };
+      // Never capture on buttons / links — that ate the back button click.
+      var t = e.target;
+      if (t && t.closest && t.closest('button,a,input,textarea,select,label,[role="button"]')) return;
+      var p0 = clientPos(e);
+      if (p0 == null) return;
+      drag = { p0: p0, d: 0, fromScroll: !!fromScroll, pid: e.pointerId, moved: false };
       sheet.setAttribute('data-swiping', '');
       try { if (e.pointerId != null) sheet.setPointerCapture(e.pointerId); } catch (err) {}
     }
     function onMove(e) {
       if (!drag) return;
-      var y = e.clientY != null ? e.clientY : (e.touches && e.touches[0] && e.touches[0].clientY);
-      if (y == null) return;
-      var raw = y - drag.y0;
-      if (drag.fromScroll && raw < 0) { raw = 0; }
-      drag.dy = raw;
-      var off = dragOffset(raw);
-      sheet.style.transform = poseTransform(null, off);
+      var p = clientPos(e);
+      if (p == null) return;
+      var raw = p - drag.p0;
+      var out = outward(raw);
+      if (drag.fromScroll && out < 0) { out = 0; }
+      drag.d = out;
+      drag.moved = drag.moved || Math.abs(out) > 4;
+      var off = dragOffset(out);
+      sheet.style.transform = xf(off);
       var prog = Math.min(1, Math.max(0, off) / (s.snap || 400));
       if (sheets.length > 1) restack(false, prog, true);
       if (layer && sheets[0] === s) {
@@ -1184,26 +1275,28 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     }
     function onUp() {
       if (!drag) return;
-      var dy = drag.dy;
-      var lastOff = dragOffset(dy);
+      var d = drag.d;
+      var lastOff = dragOffset(d);
       drag = null;
       sheet.removeAttribute('data-swiping');
-      var h = s.snap || sheet.getBoundingClientRect().height;
-      if (shouldDismiss(dy, h)) {
-        sheet.style.transform = poseTransform(null, lastOff);
+      var box = sheet.getBoundingClientRect();
+      var h = s.snap || (axis === 'x' ? box.width : box.height);
+      if (shouldDismiss(d, h)) {
+        sheet.style.transform = xf(lastOff);
         closeTop();
         return;
       }
-      var projected = h - dy;
+      var projected = h - d;
       setSnap(s, projected, true);
-      sheet.style.transform = poseTransform(null, 0);
-      anim(sheet, [{ transform: poseTransform(null, lastOff) }, { transform: poseTransform(null, 0) }], { duration: 420, easing: SETTLE });
+      sheet.style.transform = xf(0);
+      anim(sheet, [{ transform: xf(lastOff) }, { transform: xf(0) }], { duration: 420, easing: SETTLE });
       if (sheets.length > 1) restack(true, 0);
       if (layer && sheets.length === 1) layer.root.style.backgroundColor = '';
     }
 
     function ptrDown(e) { onDown(e, false); }
     function ptrDownScroll(e) {
+      if (axis !== 'y') return;
       if (scroll.scrollTop > 0) return;
       onDown(e, true);
     }
@@ -1293,17 +1386,18 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     if (viewer) { closeViewer(); return; }
     var s = sheets.pop();
     if (!s) return;
+    var place = s.placement || (layer && layer.placement) || 'bottom';
     if (sheets.length) {
       restack(true, 0);
       crumb();
-      sink(s.el).finished.then(function () { s.el.remove(); });
+      sink(s.el, place).finished.then(function () { s.el.remove(); });
       return;
     }
     var l = layer;
     layer = null;
     document.documentElement.style.overflow = l.overflow;
     l.root.classList.remove('open');
-    var a = sink(s.el);
+    var a = sink(s.el, place);
     anim(l.root, [
       { backgroundColor: scrimFor(l, 1), backdropFilter: 'blur(6px) saturate(1.2)', webkitBackdropFilter: 'blur(6px) saturate(1.2)' },
       { backgroundColor: 'rgba(0,0,0,0)', backdropFilter: 'blur(0px)', webkitBackdropFilter: 'blur(0px)' }
