@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.8
+// @version      0.12.9
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -723,25 +723,29 @@ box-shadow:var(--lift)}\
 @keyframes xtv-rot{to{transform:rotate(360deg)}}\
 @keyframes xtv-flash{0%,30%{background:rgba(29,155,240,.18)}100%{background:transparent}}\
 .xtv-flash{animation:xtv-flash 1.6s ease-out}\
-.xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);display:flex;align-items:center;justify-content:center;padding:24px}\
+.xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);display:flex;align-items:center;justify-content:center;padding:72px 72px 96px;touch-action:none;overscroll-behavior:none}\
 @keyframes xtv-fade{from{opacity:0}to{opacity:1}}\
-.xtv-light>img{max-width:min(920px,calc(100vw - 120px));max-height:calc(100vh - 96px);object-fit:contain;border-radius:24px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08)}\
-.xtv-light .lb{position:absolute;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:rgba(22,24,28,.62);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,transform .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
+.xtv-light .stage{position:relative;z-index:1;flex:1;min-width:0;min-height:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
+.xtv-light .stage.zoomed{cursor:grab}\
+.xtv-light .stage.zoomed.dragging{cursor:grabbing}\
+.xtv-light .stage>img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none}\
+.xtv-light .lb{position:absolute;z-index:5;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:rgba(22,24,28,.62);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,transform .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
 .xtv-light .lb:hover{background:rgba(39,44,48,.78);transform:scale(1.04)}\
 .xtv-light .lb svg{width:20px;height:20px}\
-.xtv-light .x{top:18px;right:18px;left:auto}.xtv-light .p{left:18px;top:50%;margin-top:-20px}.xtv-light .nx{right:18px;top:50%;margin-top:-20px}\
-.xtv-light .ct{position:absolute;top:22px;left:18px;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
-.xtv-light .go{position:absolute;bottom:20px;right:20px;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
+.xtv-light .x{top:18px;right:18px;left:auto}\
+.xtv-light .p{left:18px;top:50%;margin-top:-20px}\
+.xtv-light .nx{right:18px;top:50%;margin-top:-20px}\
+.xtv-light .ct{position:absolute;z-index:5;top:22px;left:18px;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
+.xtv-light .go{position:absolute;z-index:5;top:18px;right:66px;bottom:auto;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
 .xtv-light .go:hover{background:rgba(39,44,48,.78)}\
-.xtv-light.has-rail>img{max-height:calc(100vh - 176px)}\
-.xtv-light.has-rail .go{bottom:112px}\
-.xtv-light .rail{position:absolute;left:50%;bottom:max(16px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;gap:12px;align-items:center;max-width:min(760px,calc(100vw - 40px));padding:6px 2px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;border-radius:0;-webkit-backdrop-filter:none;backdrop-filter:none;scrollbar-width:none}\
+.xtv-light.has-rail{padding-bottom:88px}\
+.xtv-light .rail{position:absolute;z-index:4;left:50%;bottom:max(14px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:inline-flex;width:max-content;max-width:calc(100vw - 140px);gap:8px;align-items:center;padding:4px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;scrollbar-width:none}\
 .xtv-light .rail::-webkit-scrollbar{display:none}\
-.xtv-light .th{appearance:none;border:0;padding:0;flex:none;width:86px;height:64px;border-radius:14px;overflow:hidden;cursor:pointer;background:transparent;outline:2px solid transparent;outline-offset:2px;box-shadow:0 10px 28px rgba(0,0,0,.42);transform:scale(1);opacity:.7;transition:transform .34s cubic-bezier(.32,.72,0,1),opacity .28s ease,outline-color .28s ease,outline-offset .28s ease,box-shadow .34s cubic-bezier(.32,.72,0,1)}\
-.xtv-light .th img{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.06);display:block;pointer-events:none;border-radius:inherit}\
-.xtv-light .th:hover{opacity:.9;transform:scale(1.04)}\
-.xtv-light .th.on{opacity:1;transform:scale(1.07);outline-color:rgba(255,255,255,.92);outline-offset:3px;box-shadow:0 12px 32px rgba(0,0,0,.48),0 0 0 1px rgba(29,155,240,.55)}\
-@media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto}}';
+.xtv-light .th{appearance:none;border:0;padding:0;flex:none;width:48px;height:48px;border-radius:10px;overflow:hidden;cursor:pointer;background:transparent;box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:.55;transform:none;outline:1.5px solid transparent;outline-offset:1px;transition:opacity .22s ease,outline-color .22s ease,box-shadow .22s ease}\
+.xtv-light .th img{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.04);display:block;pointer-events:none;border-radius:inherit}\
+.xtv-light .th:hover{opacity:.82}\
+.xtv-light .th.on{opacity:1;outline-color:rgba(255,255,255,.88);box-shadow:0 8px 20px rgba(0,0,0,.4)}\
+@media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto}.xtv-light .stage>img{transition:none}}';
 
   var styled = false;
   function ensureStyle() {
@@ -1557,9 +1561,42 @@ box-shadow:var(--lift)}\
     return true;
   }
 
+  var lightScrollY = 0, lightScrollLocked = false;
+  function lockPageScroll() {
+    if (lightScrollLocked) return;
+    lightScrollLocked = true;
+    lightScrollY = window.scrollY || window.pageYOffset || 0;
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    document.body.style.position = 'fixed';
+    document.body.style.top = '-' + lightScrollY + 'px';
+    document.body.style.left = '0';
+    document.body.style.right = '0';
+    document.body.style.width = '100%';
+  }
+  function unlockPageScroll() {
+    if (!lightScrollLocked) return;
+    lightScrollLocked = false;
+    document.documentElement.style.overflow = '';
+    document.body.style.overflow = '';
+    document.body.style.position = '';
+    document.body.style.top = '';
+    document.body.style.left = '';
+    document.body.style.right = '';
+    document.body.style.width = '';
+    window.scrollTo(0, lightScrollY);
+  }
+  function onLightTouchMove(e) {
+    if (!viewer) return;
+    if (e.target && viewer.contains(e.target) && e.target.closest && e.target.closest('.stage')) return;
+    e.preventDefault();
+  }
+
   function closeViewer() {
     var v = viewer;
     viewer = null;
+    document.removeEventListener('touchmove', onLightTouchMove, { capture: true });
+    unlockPageScroll();
     if (!v) return;
     anim(v, [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT }).finished.then(function () { v.remove(); });
   }
@@ -1567,11 +1604,13 @@ box-shadow:var(--lift)}\
   function openViewer(shots, at, thumb) {
     if (!shots.length) return;
     var box = el('div', 'xtv-light');
+    var stage = el('div', 'stage');
     var img = document.createElement('img');
     img.alt = W_.photo;
-    var ct = el('div', 'ct');
-    box.appendChild(img);
+    stage.appendChild(img);
+    box.appendChild(stage);
     box.appendChild(button('lb x', I('close'), W_.close, closeViewer));
+    var ct = el('div', 'ct');
     var many = shots.length > 1;
     var rail = null, thumbs = [];
     if (many) {
@@ -1595,17 +1634,125 @@ box-shadow:var(--lift)}\
         th.addEventListener('click', function (e) {
           e.stopPropagation();
           if (i === at) return;
-          var dir = i > at ? 1 : -1;
-          showAt(i, dir);
+          showAt(i, i > at ? 1 : -1);
         });
         rail.appendChild(th);
         thumbs.push(th);
       });
       box.appendChild(rail);
     }
-    var goBtn = button('go', esc(W_.goTo), '', function () { var id = shots[at].from; if (viewer) { viewer.remove(); viewer = null; } goTo(id); });
+    var goBtn = button('go', esc(W_.goTo), '', function () {
+      var id = shots[at].from;
+      closeViewer();
+      goTo(id);
+    });
     box.appendChild(goBtn);
-    box.addEventListener('mousedown', function (e) { if (e.target === box) closeViewer(); });
+
+    var scale = 1, tx = 0, ty = 0, minScale = 1, maxScale = 4;
+    function applyZoom() {
+      img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+      if (scale > 1.01) stage.classList.add('zoomed'); else stage.classList.remove('zoomed');
+    }
+    function resetZoom() {
+      scale = 1; tx = 0; ty = 0;
+      img.style.transition = 'transform .28s cubic-bezier(.32,.72,0,1)';
+      applyZoom();
+      setTimeout(function () { img.style.transition = ''; }, 300);
+    }
+    function clampPan() {
+      if (scale <= 1) { tx = 0; ty = 0; return; }
+      var sw = stage.clientWidth, sh = stage.clientHeight;
+      var iw = img.clientWidth * scale, ih = img.clientHeight * scale;
+      var maxX = Math.max(0, (iw - sw) / 2), maxY = Math.max(0, (ih - sh) / 2);
+      tx = Math.max(-maxX, Math.min(maxX, tx));
+      ty = Math.max(-maxY, Math.min(maxY, ty));
+    }
+    function zoomAt(next, cx, cy) {
+      var rect = stage.getBoundingClientRect();
+      var px = (cx != null ? cx : rect.left + rect.width / 2) - rect.left - rect.width / 2;
+      var py = (cy != null ? cy : rect.top + rect.height / 2) - rect.top - rect.height / 2;
+      var prev = scale;
+      scale = Math.max(minScale, Math.min(maxScale, next));
+      if (scale === prev) return;
+      var k = scale / prev;
+      tx = px - (px - tx) * k;
+      ty = py - (py - ty) * k;
+      clampPan();
+      applyZoom();
+    }
+
+    stage.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      zoomAt(scale * (e.deltaY > 0 ? 0.9 : 1.12), e.clientX, e.clientY);
+    }, { passive: false });
+
+    var lastTap = 0;
+    stage.addEventListener('dblclick', function (e) {
+      e.preventDefault();
+      if (scale > 1.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY);
+    });
+    stage.addEventListener('touchend', function (e) {
+      if (e.changedTouches.length !== 1 || e.touches.length) return;
+      var now = Date.now();
+      if (now - lastTap < 280) {
+        e.preventDefault();
+        var t = e.changedTouches[0];
+        if (scale > 1.05) resetZoom(); else zoomAt(2.4, t.clientX, t.clientY);
+        lastTap = 0;
+      } else lastTap = now;
+    });
+
+    var pointers = new Map();
+    var pinchStartDist = 0, pinchStartScale = 1, panOrigin = null;
+    function dist(a, b) {
+      var dx = a.clientX - b.clientX, dy = a.clientY - b.clientY;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+    stage.addEventListener('pointerdown', function (e) {
+      if (e.button != null && e.button !== 0) return;
+      stage.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, e);
+      if (pointers.size === 2) {
+        var pts = Array.from(pointers.values());
+        pinchStartDist = dist(pts[0], pts[1]) || 1;
+        pinchStartScale = scale;
+        panOrigin = null;
+      } else if (scale > 1.01) {
+        panOrigin = { x: e.clientX - tx, y: e.clientY - ty };
+        stage.classList.add('dragging');
+      }
+    });
+    stage.addEventListener('pointermove', function (e) {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, e);
+      if (pointers.size === 2) {
+        var pts = Array.from(pointers.values());
+        var d = dist(pts[0], pts[1]) || 1;
+        zoomAt(pinchStartScale * (d / pinchStartDist), (pts[0].clientX + pts[1].clientX) / 2, (pts[0].clientY + pts[1].clientY) / 2);
+      } else if (panOrigin && scale > 1.01) {
+        tx = e.clientX - panOrigin.x;
+        ty = e.clientY - panOrigin.y;
+        clampPan();
+        applyZoom();
+      }
+    });
+    function endPointer(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinchStartDist = 0;
+      if (pointers.size === 0) { panOrigin = null; stage.classList.remove('dragging'); }
+      else if (pointers.size === 1 && scale > 1.01) {
+        var p = Array.from(pointers.values())[0];
+        panOrigin = { x: p.clientX - tx, y: p.clientY - ty };
+      }
+    }
+    stage.addEventListener('pointerup', endPointer);
+    stage.addEventListener('pointercancel', endPointer);
+
+    box.addEventListener('mousedown', function (e) {
+      if (e.target === box && scale <= 1.01) closeViewer();
+    });
+
     var first = true;
     function syncRail() {
       if (!rail) return;
@@ -1614,16 +1761,21 @@ box-shadow:var(--lift)}\
       }
       var on = thumbs[at];
       if (on && on.scrollIntoView) {
-        try { on.scrollIntoView({ inline: 'center', block: 'nearest', behavior: (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 'auto' : 'smooth' }); }
-        catch (err) { on.scrollIntoView(false); }
+        try {
+          on.scrollIntoView({
+            inline: 'center', block: 'nearest',
+            behavior: (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 'auto' : 'smooth'
+          });
+        } catch (err) { on.scrollIntoView(false); }
       }
     }
     function showAt(i, dir) {
       at = ((i % shots.length) + shots.length) % shots.length;
       var next = sized(shots[at].url, 'large');
+      resetZoom();
       if (!first) {
         var dx = (dir || 0) > 0 ? 24 : (dir || 0) < 0 ? -24 : 0;
-        anim(img, [{ opacity: 0.3, transform: dx ? ('translateX(' + dx + 'px)') : 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE });
+        anim(img, [{ opacity: 0.3, transform: dx ? ('translateX(' + dx + 'px)') : 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE }).finished.then(function () { applyZoom(); });
       }
       img.src = next;
       if (many) ct.textContent = (at + 1) + ' / ' + shots.length;
@@ -1634,19 +1786,24 @@ box-shadow:var(--lift)}\
     showAt(at, 0);
     first = false;
     box.go = go;
+    lockPageScroll();
+    document.addEventListener('touchmove', onLightTouchMove, { capture: true, passive: false });
     document.body.appendChild(box);
     viewer = box;
     anim(box, [{ backgroundColor: 'rgba(6,8,12,0)' }, { backgroundColor: 'rgba(6,8,12,.42)' }], { duration: 280, easing: EASE });
-    // Zoom from the thumbnail once the photo has its size.
     var from = onScreen(thumb);
-    var zoom = function () {
+    var zoomIn = function () {
       var to = img.getBoundingClientRect();
-      if (!from || !to.width) { anim(img, [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE }); return; }
+      if (!from || !to.width) {
+        anim(img, [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE });
+        return;
+      }
       var sx = from.width / to.width, sy = from.height / to.height;
-      var dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
-      anim(img, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '24px' }], { duration: 320, easing: EASE });
+      var dx = from.left + from.width / 2 - (to.left + to.width / 2);
+      var dy = from.top + from.height / 2 - (to.top + to.height / 2);
+      anim(img, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '20px' }], { duration: 320, easing: EASE });
     };
-    if (img.complete && img.naturalWidth) zoom(); else img.addEventListener('load', zoom, { once: true });
+    if (img.complete && img.naturalWidth) zoomIn(); else img.addEventListener('load', zoomIn, { once: true });
   }
 
   document.addEventListener('keydown', function (e) {
