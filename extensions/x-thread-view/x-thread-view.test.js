@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseDetail, renderText, statusIdOf, snapHeights, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, normalizePlacement, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
+const { parseDetail, renderText, statusIdOf, snapHeights, snapPoints, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, normalizePlacement, normalizeSnapPref, resolveDefaultSnap, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
 
 let clock = Date.UTC(2026, 0, 1);
 function tweet(id, handle, text, extra) {
@@ -135,8 +135,8 @@ test('renderText shows X\'s entities as characters, escaped once', () => {
   assert.strictEqual(renderText(d.focal), 'chips &amp; cars &lt;3');
 });
 
-test('snapHeights is half viewport and nearly full (minus 6rem)', () => {
-  assert.deepStrictEqual(snapHeights(800, 16), [400, 704]);
+test('snapHeights is half, 75%, and nearly full (minus 6rem)', () => {
+  assert.deepStrictEqual(snapHeights(800, 16), [400, 600, 704]);
   assert.deepStrictEqual(snapHeights(100, 16), [96, 120]);
 });
 
@@ -196,12 +196,32 @@ test('normalizePlacement accepts bottom/left/right only', () => {
   assert.strictEqual(normalizePlacement('bottom'), 'bottom');
   assert.strictEqual(normalizePlacement('LEFT'), 'left');
   assert.strictEqual(normalizePlacement('right'), 'right');
-  assert.strictEqual(normalizePlacement('nope'), 'bottom');
-  assert.strictEqual(normalizePlacement(''), 'bottom');
+  assert.strictEqual(normalizePlacement('nope'), 'right');
+  assert.strictEqual(normalizePlacement(''), 'right');
 });
 
 test('poseTransform on x axis uses sign for left vs right outward', () => {
   assert.strictEqual(poseTransform(null, 40, 'x', 1), 'translate3d(40px,0,0) scale(1)');
   assert.strictEqual(poseTransform(null, 40, 'x', -1), 'translate3d(-40px,0,0) scale(1)');
   assert.strictEqual(poseTransform(null, 40, 'y'), 'translate3d(0,40px,0) scale(1)');
+});
+
+test('resolveDefaultSnap defaults to full, and keeps 75% as a choice', () => {
+  const p = snapPoints(800, 16, 'y');
+  assert.strictEqual(p.half, 400);
+  assert.strictEqual(p.threeQuarters, 600);
+  assert.strictEqual(p.full, 704);
+  assert.strictEqual(normalizeSnapPref(''), 'full');
+  assert.strictEqual(normalizeSnapPref('three-quarters'), 'three-quarters');
+  assert.strictEqual(resolveDefaultSnap(undefined, p), 704);
+  assert.strictEqual(resolveDefaultSnap('three-quarters', p), 600);
+  assert.strictEqual(resolveDefaultSnap('half', p), 400);
+});
+
+test('side snap widths stay a floating panel with room on the opposite edge', () => {
+  const side = snapPoints(1600, 16, 'x');
+  assert.strictEqual(side.half, 400);
+  assert.strictEqual(side.threeQuarters, 520);
+  assert.strictEqual(side.full, 640);
+  assert.ok(1600 - side.full > 16 * 2);
 });

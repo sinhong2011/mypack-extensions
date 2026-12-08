@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.11.0
+// @version      0.12.0
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -210,19 +210,70 @@
   }
 
 
-  // Drawer math (pure; snap / dismiss / rubber-band). Heights follow a
-  // bottom drawer: half the viewport and nearly full (viewport minus
-  // 6rem), the way common drawer UIs size themselves.
+  // Drawer math (pure; snap / dismiss / rubber-band).
+  // Bottom drawer snaps: half, about 75%, and nearly full (viewport minus 6rem).
+  // Side drawer snaps are widths, capped so the floating card keeps a gap on
+  // the opposite edge (never a full-bleed side sheet).
   var DRAWER_FULL_INSET_REM = 6;
   var DISMISS_MIN_PX = 96;
   var DISMISS_RATIO = 0.28;
+  var SIDE_HALF_MAX = 400;
+  var SIDE_THREE_MAX = 520;
+  var SIDE_FULL_MAX = 640;
 
-  function snapHeights(vh, remPx) {
+  function uniqueSorted(list) {
+    var sorted = list.slice().sort(function (a, b) { return a - b; });
+    var out = [];
+    for (var i = 0; i < sorted.length; i++) {
+      if (!out.length || out[out.length - 1] !== sorted[i]) out.push(sorted[i]);
+    }
+    return out;
+  }
+
+  function clampSnap(value, full) {
+    value = Math.max(96, value);
+    if (value > full) value = full;
+    return value;
+  }
+
+  function snapPoints(viewport, remPx, axis) {
     remPx = remPx || 16;
-    var full = Math.max(120, Math.round(vh - DRAWER_FULL_INSET_REM * remPx));
-    var half = Math.max(96, Math.round(vh * 0.5));
-    if (half > full) half = full;
-    return [half, full];
+    var full = Math.max(120, Math.round(viewport - DRAWER_FULL_INSET_REM * remPx));
+    var half = Math.round(viewport * 0.5);
+    var three = Math.round(viewport * 0.75);
+    if (axis === 'x') {
+      half = Math.min(half, SIDE_HALF_MAX);
+      three = Math.min(three, SIDE_THREE_MAX);
+      full = Math.min(full, SIDE_FULL_MAX);
+    }
+    half = clampSnap(half, full);
+    three = clampSnap(three, full);
+    if (three < half) three = half;
+    return {
+      half: half,
+      threeQuarters: three,
+      full: full,
+      list: uniqueSorted([half, three, full])
+    };
+  }
+
+  function snapHeights(vh, remPx, axis) {
+    return snapPoints(vh, remPx, axis).list;
+  }
+
+  function normalizeSnapPref(prefer) {
+    var p = String(prefer == null ? '' : prefer).toLowerCase().replace(/_/g, '-');
+    if (p === 'half') return 'half';
+    if (p === 'three-quarters' || p === 'threequarters' || p === '75' || p === '0.75') return 'three-quarters';
+    if (p === 'full' || p === 'nearly-full') return 'full';
+    return 'full';
+  }
+
+  function resolveDefaultSnap(prefer, points) {
+    var p = normalizeSnapPref(prefer);
+    if (p === 'half') return points.half;
+    if (p === 'three-quarters') return points.threeQuarters;
+    return points.full;
   }
 
   function nearestSnap(height, snaps) {
@@ -287,9 +338,9 @@
   }
 
   function normalizePlacement(v) {
-    v = String(v || 'bottom').toLowerCase();
+    v = String(v || 'right').toLowerCase();
     if (v === 'left' || v === 'right' || v === 'bottom') return v;
-    return 'bottom';
+    return 'right';
   }
 
   function readOpt(key, fallback) {
@@ -302,13 +353,21 @@
     return fallback;
   }
 
+  function readBoolOpt(key, fallback) {
+    var v = readOpt(key, fallback);
+    if (v === false || v === 'false' || v === 0 || v === '0') return false;
+    if (v === true || v === 'true' || v === 1 || v === '1') return true;
+    return !!fallback;
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module === 'object' && module.exports) {
       module.exports = {
         parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf,
-        snapHeights: snapHeights, nearestSnap: nearestSnap, shouldDismiss: shouldDismiss,
+        snapHeights: snapHeights, snapPoints: snapPoints, nearestSnap: nearestSnap, shouldDismiss: shouldDismiss,
         rubberBand: rubberBand, dragOffset: dragOffset,
         stackPose: stackPose, poseTransform: poseTransform, normalizePlacement: normalizePlacement,
+        normalizeSnapPref: normalizeSnapPref, resolveDefaultSnap: resolveDefaultSnap,
         DRAWER_FULL_INSET_REM: DRAWER_FULL_INSET_REM, DISMISS_MIN_PX: DISMISS_MIN_PX, DISMISS_RATIO: DISMISS_RATIO
       };
     }
@@ -530,12 +589,14 @@
   }
 
   var CSS = '\
-.xtv-layer{position:fixed;inset:0;z-index:2147483000;overflow:hidden;background:rgba(0,0,0,0);-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);transition:background .45s cubic-bezier(.32,.72,0,1),backdrop-filter .45s cubic-bezier(.32,.72,0,1),-webkit-backdrop-filter .45s cubic-bezier(.32,.72,0,1)}\
-.xtv-layer.open{background:var(--xtv-scrim,rgba(0,0,0,.3));-webkit-backdrop-filter:blur(6px) saturate(1.2);backdrop-filter:blur(6px) saturate(1.2)}\
-.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--skel:rgba(15,20,25,.06);--xtv-h:calc(100dvh - 6rem);--xtv-w:min(420px,calc(100vw - 2 * var(--xtv-inset)));--xtv-inset:10px;\
+.xtv-layer{--xtv-scrim-k:0;position:fixed;inset:0;z-index:2147483000;overflow:visible;background:transparent}\
+.xtv-layer::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:rgba(6,8,12,.16);-webkit-backdrop-filter:blur(22px) saturate(1.35);backdrop-filter:blur(22px) saturate(1.35);opacity:var(--xtv-scrim-k);transition:opacity .45s cubic-bezier(.32,.72,0,1)}\
+.xtv-layer.open{--xtv-scrim-k:1}\
+.xtv-layer>.xtv-dlg{z-index:1}\
+.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--skel:rgba(15,20,25,.06);--xtv-h:calc(100dvh - 6rem);--xtv-w:min(420px,calc(100vw - 2 * var(--xtv-inset)));--xtv-inset:16px;\
 --edge:rgba(15,20,25,.08);--gloss:rgba(255,255,255,.9);--grip:rgba(15,20,25,.2);--lift:0 0 0 1px rgba(15,20,25,.04),0 8px 28px rgba(15,20,25,.12),0 28px 72px rgba(15,20,25,.18);\
 position:absolute;left:var(--xtv-inset);right:var(--xtv-inset);bottom:var(--xtv-inset);top:auto;height:var(--xtv-h);max-height:calc(100dvh - 6rem - var(--xtv-inset));\
-background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:hidden;will-change:transform;\
+background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:visible;\
 border-radius:24px;border:1px solid var(--edge);\
 transform-origin:50% 100%;\
 font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;\
@@ -559,9 +620,11 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
 --bg:#1e2732;--edge:rgba(255,255,255,.1);--gloss:rgba(255,255,255,.12);--grip:rgba(255,255,255,.28);--lift:0 10px 30px rgba(0,0,0,.45),0 30px 80px rgba(0,0,0,.35)}\
 .xtv-dlg.dark{--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
 --bg:#16181c;--edge:rgba(255,255,255,.16);--gloss:rgba(255,255,255,.14);--grip:rgba(255,255,255,.3);--lift:0 10px 30px rgba(0,0,0,.7),0 30px 90px rgba(0,0,0,.5)}\
-.xtv-dlg.glass{background:color-mix(in srgb,var(--bg) 72%,transparent);-webkit-backdrop-filter:blur(22px) saturate(1.45);backdrop-filter:blur(22px) saturate(1.45)}\
-.xtv-dlg.glass.dim,.xtv-dlg.glass.dark{background:color-mix(in srgb,var(--bg) 68%,transparent)}\
-@supports not (background:color-mix(in srgb,white 50%,transparent)){.xtv-dlg.glass{background:rgba(255,255,255,.78)}.xtv-dlg.glass.dim{background:rgba(30,39,50,.78)}.xtv-dlg.glass.dark{background:rgba(22,24,28,.78)}}\
+.xtv-dlg.glass{background:transparent;--xtv-glass-bg:rgba(255,255,255,.55)}\
+.xtv-dlg.glass.dim{--xtv-glass-bg:rgba(30,39,50,.46)}\
+.xtv-dlg.glass.dark{--xtv-glass-bg:rgba(18,20,24,.42)}\
+.xtv-dlg.glass::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;background:var(--xtv-glass-bg);-webkit-backdrop-filter:blur(36px) saturate(1.8);backdrop-filter:blur(36px) saturate(1.8)}\
+.xtv-dlg.glass>.xtv-body{position:relative;z-index:1}\
 .xtv-dlg.under{pointer-events:none}\
 .xtv-dlg.under>.xtv-grab{opacity:0}\
 .xtv-body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;border-radius:inherit;transition:opacity .3s cubic-bezier(.32,.72,0,1);overflow:hidden}\
@@ -1046,8 +1109,8 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     ensureStyle();
     var prev = sheets[sheets.length - 1];
     if (prev && prev.id === id) return;
-    var placement = normalizePlacement(readOpt('placement', 'bottom'));
-    var glass = !!readOpt('glassBlur', false);
+    var placement = normalizePlacement(readOpt('placement', 'right'));
+    var glass = readBoolOpt('glassBlur', true);
     if (!layer) {
       var th = theme();
       var root = el('div', 'xtv-layer');
@@ -1063,11 +1126,10 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
       glass = layer.glass;
     }
     var side = placement === 'left' || placement === 'right';
-    var snaps = side ? viewportSnaps('x') : viewportSnaps('y');
-    var prefer = String(readOpt('defaultSnap', 'half') || 'half');
-    var snapH = (prefer === 'full' || prefer === 'nearly-full')
-      ? snaps[snaps.length - 1]
-      : snaps[0];
+    var points = viewportSnapPoints(side ? 'x' : 'y');
+    var snaps = points.list;
+    var prefer = String(readOpt('defaultSnap', 'full') || 'full');
+    var snapH = resolveDefaultSnap(prefer, points);
     var cls = 'xtv-dlg ' + layer.theme + (side ? ' side side-' + placement : '') + (glass ? ' glass' : '');
     var sheet = el('div', cls);
     sheet.setAttribute('role', 'dialog');
@@ -1108,10 +1170,7 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     bindDrawer(s);
     if (!prev) {
       layer.root.classList.add('open');
-      anim(layer.root, [
-        { backgroundColor: 'rgba(0,0,0,0)', backdropFilter: 'blur(0px)', webkitBackdropFilter: 'blur(0px)' },
-        { backgroundColor: scrim(1), backdropFilter: 'blur(6px) saturate(1.2)', webkitBackdropFilter: 'blur(6px) saturate(1.2)' }
-      ], { duration: RISE, easing: SHEET });
+      layer.root.style.removeProperty('background-color');
     } else {
       restack(true);
     }
@@ -1119,17 +1178,21 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     fill(s, body);
   }
 
-  function viewportSnaps(axis) {
+  function viewportSnapPoints(axis) {
     var rem = 16;
     try {
       rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
     } catch (e) {}
     if (axis === 'x') {
       var vw = window.innerWidth || document.documentElement.clientWidth || 800;
-      return snapHeights(vw, rem);
+      return snapPoints(vw, rem, 'x');
     }
     var vh = window.innerHeight || document.documentElement.clientHeight || 800;
-    return snapHeights(vh, rem);
+    return snapPoints(vh, rem, 'y');
+  }
+
+  function viewportSnaps(axis) {
+    return viewportSnapPoints(axis).list;
   }
 
   // rise brings a level in from its edge to its place.
@@ -1269,7 +1332,7 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
       var prog = Math.min(1, Math.max(0, off) / (s.snap || 400));
       if (sheets.length > 1) restack(false, prog, true);
       if (layer && sheets[0] === s) {
-        layer.root.style.backgroundColor = scrim(Math.max(0.3, 1 - prog));
+        layer.root.style.setProperty('--xtv-scrim-k', String(Math.max(0.35, 1 - prog)));
       }
       if (e.cancelable) e.preventDefault();
     }
@@ -1291,7 +1354,7 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
       sheet.style.transform = xf(0);
       anim(sheet, [{ transform: xf(lastOff) }, { transform: xf(0) }], { duration: 420, easing: SETTLE });
       if (sheets.length > 1) restack(true, 0);
-      if (layer && sheets.length === 1) layer.root.style.backgroundColor = '';
+      if (layer && sheets.length === 1) layer.root.style.removeProperty('--xtv-scrim-k');
     }
 
     function ptrDown(e) { onDown(e, false); }
@@ -1386,7 +1449,7 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     if (viewer) { closeViewer(); return; }
     var s = sheets.pop();
     if (!s) return;
-    var place = s.placement || (layer && layer.placement) || 'bottom';
+    var place = s.placement || (layer && layer.placement) || 'right';
     if (sheets.length) {
       restack(true, 0);
       crumb();
@@ -1398,10 +1461,7 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
     document.documentElement.style.overflow = l.overflow;
     l.root.classList.remove('open');
     var a = sink(s.el, place);
-    anim(l.root, [
-      { backgroundColor: scrimFor(l, 1), backdropFilter: 'blur(6px) saturate(1.2)', webkitBackdropFilter: 'blur(6px) saturate(1.2)' },
-      { backgroundColor: 'rgba(0,0,0,0)', backdropFilter: 'blur(0px)', webkitBackdropFilter: 'blur(0px)' }
-    ], { duration: 360, easing: SHEET });
+    l.root.style.setProperty('--xtv-scrim-k', '0');
     l.root.style.pointerEvents = 'none';
     a.finished.then(function () { l.root.remove(); });
   }
