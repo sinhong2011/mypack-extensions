@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.6
+// @version      0.12.7
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -725,22 +725,22 @@ box-shadow:var(--lift)}\
 .xtv-flash{animation:xtv-flash 1.6s ease-out}\
 .xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);display:flex;align-items:center;justify-content:center;padding:24px}\
 @keyframes xtv-fade{from{opacity:0}to{opacity:1}}\
-.xtv-light img{max-width:min(920px,calc(100vw - 120px));max-height:calc(100vh - 96px);object-fit:contain;border-radius:24px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08)}\
+.xtv-light>img{max-width:min(920px,calc(100vw - 120px));max-height:calc(100vh - 96px);object-fit:contain;border-radius:24px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08)}\
 .xtv-light .lb{position:absolute;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:rgba(22,24,28,.62);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,transform .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
 .xtv-light .lb:hover{background:rgba(39,44,48,.78);transform:scale(1.04)}\
 .xtv-light .lb svg{width:20px;height:20px}\
-.xtv-light .x{top:18px;left:18px}.xtv-light .p{left:18px;top:50%;margin-top:-20px}.xtv-light .nx{right:18px;top:50%;margin-top:-20px}\
-.xtv-light .ct{position:absolute;top:22px;left:70px;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
+.xtv-light .x{top:18px;right:18px;left:auto}.xtv-light .p{left:18px;top:50%;margin-top:-20px}.xtv-light .nx{right:18px;top:50%;margin-top:-20px}\
+.xtv-light .ct{position:absolute;top:22px;left:18px;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
 .xtv-light .go{position:absolute;bottom:20px;right:20px;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
 .xtv-light .go:hover{background:rgba(39,44,48,.78)}\
-.xtv-light.has-rail img{max-height:calc(100vh - 168px)}\
-.xtv-light.has-rail .go{bottom:108px}\
-.xtv-light .rail{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;max-width:min(720px,calc(100vw - 48px));padding:10px 12px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;border-radius:22px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 14px 40px rgba(0,0,0,.35);scrollbar-width:none}\
+.xtv-light.has-rail>img{max-height:calc(100vh - 176px)}\
+.xtv-light.has-rail .go{bottom:112px}\
+.xtv-light .rail{position:absolute;left:50%;bottom:max(16px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;gap:12px;align-items:center;max-width:min(760px,calc(100vw - 40px));padding:12px 14px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;border-radius:24px;background:rgba(22,24,28,.58);-webkit-backdrop-filter:blur(22px) saturate(1.4);backdrop-filter:blur(22px) saturate(1.4);border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 48px rgba(0,0,0,.38);scrollbar-width:none}\
 .xtv-light .rail::-webkit-scrollbar{display:none}\
-.xtv-light .th{appearance:none;border:0;padding:0;flex:none;width:56px;height:56px;border-radius:14px;overflow:hidden;cursor:pointer;background:rgba(255,255,255,.06);border:2px solid transparent;box-shadow:0 4px 14px rgba(0,0,0,.25);transform:scale(.92);opacity:.72;transition:transform .38s cubic-bezier(.32,.72,0,1),opacity .28s ease,border-color .28s ease,box-shadow .38s cubic-bezier(.32,.72,0,1)}\
-.xtv-light .th img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}\
-.xtv-light .th:hover{opacity:.92;transform:scale(.96)}\
-.xtv-light .th.on{opacity:1;transform:scale(1);border-color:rgba(255,255,255,.85);box-shadow:0 8px 22px rgba(0,0,0,.4),0 0 0 1px rgba(29,155,240,.45)}\
+.xtv-light .th{appearance:none;border:0;padding:0;flex:none;width:86px;height:64px;border-radius:14px;overflow:hidden;cursor:pointer;background:rgba(255,255,255,.08);outline:2px solid transparent;outline-offset:0;box-shadow:none;transform:scale(1);opacity:.62;transition:transform .34s cubic-bezier(.32,.72,0,1),opacity .28s ease,outline-color .28s ease,outline-offset .28s ease}\
+.xtv-light .th img{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.06);display:block;pointer-events:none}\
+.xtv-light .th:hover{opacity:.88;transform:scale(1.03)}\
+.xtv-light .th.on{opacity:1;transform:scale(1.06);outline-color:rgba(255,255,255,.92);outline-offset:2px;box-shadow:0 0 0 1px rgba(29,155,240,.55)}\
 @media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto}}';
 
   var styled = false;
