@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.2
+// @version      0.12.3
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -649,7 +649,7 @@ box-shadow:var(--lift)}\
 .xtv-skel .a{width:40px;height:40px;flex:none}\
 .xtv-skel .l{display:flex;flex-direction:column;gap:8px;flex:1;padding-top:4px}\
 @keyframes xtv-shim{0%{background-position:100% 0}100%{background-position:0 0}}\
-.xtv-row{display:flex;gap:12px;padding:12px 16px 0;cursor:pointer;transition:background .2s}\
+.xtv-row{display:flex;gap:12px;padding:12px 12px 0;margin:0 8px;border-radius:18px;cursor:pointer;transition:background .2s}\
 .xtv-row:hover{background:var(--hover)}\
 .xtv-rail{display:flex;flex-direction:column;align-items:center;flex:none;width:40px}\
 .xtv-rail .up{width:2px;height:8px;margin:-12px 0 4px;background:var(--thread)}\
@@ -700,7 +700,7 @@ box-shadow:var(--lift)}\
 .xtv-reply-to{color:var(--sub);margin:4px 0 0}\
 .xtv-div{display:flex;align-items:center;justify-content:space-between;padding:20px 16px 6px;font-weight:700;font-size:17px}\
 .xtv-div .n{color:var(--sub);font-weight:400;font-size:15px}\
-.xtv-more{display:block;width:100%;appearance:none;border:0;background:none;color:var(--accent);font:inherit;padding:16px;text-align:left;cursor:pointer;transition:background .2s}\
+.xtv-more{display:block;width:auto;appearance:none;border:0;background:none;color:var(--accent);font:inherit;padding:16px;margin:0 8px;border-radius:18px;text-align:left;cursor:pointer;transition:background .2s}\
 .xtv-more:hover{background:var(--hover)}\
 .xtv-end{display:flex;align-items:center;gap:12px;color:var(--sub);font-size:13px;padding:20px 16px 28px}\
 .xtv-msg{color:var(--sub);text-align:center;padding:40px 16px}\
