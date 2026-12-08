@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.1
+// @version      0.12.2
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -594,13 +594,13 @@
 .xtv-layer.open{--xtv-scrim-k:1}\
 .xtv-layer>.xtv-dlg{z-index:1}\
 .xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--skel:rgba(15,20,25,.06);--xtv-h:calc(100dvh - 6rem);--xtv-w:min(420px,calc(100vw - 2 * var(--xtv-inset)));--xtv-inset:16px;\
---edge:rgba(15,20,25,.08);--gloss:rgba(255,255,255,.9);--grip:rgba(15,20,25,.2);--lift:0 0 0 1px rgba(15,20,25,.04),0 8px 28px rgba(15,20,25,.12),0 28px 72px rgba(15,20,25,.18);\
+--edge:rgba(15,20,25,.05);--gloss:rgba(255,255,255,.9);--grip:rgba(15,20,25,.16);--lift:0 2px 6px rgba(15,20,25,.06),0 12px 32px rgba(15,20,25,.10),0 32px 80px rgba(15,20,25,.14);\
 position:absolute;left:var(--xtv-inset);right:var(--xtv-inset);bottom:var(--xtv-inset);top:auto;height:var(--xtv-h);max-height:calc(100dvh - 6rem - var(--xtv-inset));\
 background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:visible;\
-border-radius:24px;border:1px solid var(--edge);\
+border-radius:36px;corner-shape:squircle;border:1px solid var(--edge);\
 transform-origin:50% 100%;\
 font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;\
-box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
+box-shadow:var(--lift)}\
 .xtv-dlg.side{height:auto;max-height:none;top:var(--xtv-inset);bottom:var(--xtv-inset);width:var(--xtv-w);max-width:calc(100vw - 2 * var(--xtv-inset))}\
 .xtv-dlg.side-left{left:var(--xtv-inset);right:auto;transform-origin:0 50%}\
 .xtv-dlg.side-right{right:var(--xtv-inset);left:auto;transform-origin:100% 50%}\
@@ -617,13 +617,13 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
 .xtv-dlg.side[data-swiping] .xtv-handle{width:5px;height:112px}\
 .xtv-dlg[data-swiping]{transition:none}\
 .xtv-dlg.dim{--fg:#f7f9f9;--sub:#8b98a5;--line:#38444d;--thread:#38444d;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
---bg:#1e2732;--edge:rgba(255,255,255,.1);--gloss:rgba(255,255,255,.12);--grip:rgba(255,255,255,.28);--lift:0 10px 30px rgba(0,0,0,.45),0 30px 80px rgba(0,0,0,.35)}\
+--bg:#1e2732;--edge:rgba(255,255,255,.06);--gloss:rgba(255,255,255,.12);--grip:rgba(255,255,255,.22);--lift:0 2px 8px rgba(0,0,0,.30),0 16px 40px rgba(0,0,0,.38),0 40px 96px rgba(0,0,0,.34)}\
 .xtv-dlg.dark{--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
---bg:#16181c;--edge:rgba(255,255,255,.16);--gloss:rgba(255,255,255,.14);--grip:rgba(255,255,255,.3);--lift:0 10px 30px rgba(0,0,0,.7),0 30px 90px rgba(0,0,0,.5)}\
-.xtv-dlg.glass{background:transparent;--xtv-glass-bg:rgba(255,255,255,.82);border-color:rgba(15,20,25,.10)}\
+--bg:#16181c;--edge:rgba(255,255,255,.07);--gloss:rgba(255,255,255,.14);--grip:rgba(255,255,255,.22);--lift:0 2px 8px rgba(0,0,0,.40),0 16px 44px rgba(0,0,0,.50),0 40px 110px rgba(0,0,0,.45)}\
+.xtv-dlg.glass{background:transparent;--xtv-glass-bg:rgba(255,255,255,.82)}\
 .xtv-dlg.glass.dim{--xtv-glass-bg:rgba(30,39,50,.84)}\
 .xtv-dlg.glass.dark{--xtv-glass-bg:rgba(22,24,28,.86)}\
-.xtv-dlg.glass::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;background:var(--xtv-glass-bg);-webkit-backdrop-filter:blur(28px) saturate(1.45);backdrop-filter:blur(28px) saturate(1.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.08)}\
+.xtv-dlg.glass::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;background:var(--xtv-glass-bg);-webkit-backdrop-filter:blur(28px) saturate(1.45);backdrop-filter:blur(28px) saturate(1.45)}\
 .xtv-dlg.glass>.xtv-body{position:relative;z-index:1}\
 .xtv-dlg.under{pointer-events:none}\
 .xtv-dlg.under>.xtv-grab{opacity:0}\
@@ -631,8 +631,7 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
 .xtv-dlg.side-left .xtv-body{padding-right:8px}\
 .xtv-dlg.side-right .xtv-body{padding-left:8px}\
 .xtv-dlg.under>.xtv-body{opacity:0}\
-.xtv-col{max-width:600px;margin:0 auto;min-height:100%;border-left:1px solid var(--line);border-right:1px solid var(--line)}\
-@media (max-width:640px){.xtv-col{border:0}}\
+.xtv-col{max-width:600px;margin:0 auto;min-height:100%}\
 .xtv-dlg a{color:var(--accent);text-decoration:none}.xtv-dlg a:hover{text-decoration:underline}\
 .xtv-top{display:flex;align-items:center;gap:20px;height:53px;padding:0 16px;flex:none;z-index:2;background:transparent;touch-action:none}\
 .xtv-ttl{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}\
@@ -645,7 +644,7 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
 .xtv-ib svg,.xtv-act svg,.xtv-rp svg,.xtv-hrp svg,.xtv-badge svg,.xtv-light .lb svg{fill:currentColor}\
 .xtv-ib svg[fill=none],.xtv-act svg[fill=none],.xtv-rp svg[fill=none],.xtv-hrp svg[fill=none],.xtv-light .lb svg[fill=none]{fill:none}\
 .xtv-ib svg path[fill="none"],.xtv-act svg path[fill="none"]{fill:none}\
-.xtv-skel{display:flex;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}\
+.xtv-skel{display:flex;gap:12px;padding:12px 16px}\
 .xtv-skel i{display:block;border-radius:999px;background:linear-gradient(90deg,var(--skel) 25%,rgba(128,128,128,.14) 50%,var(--skel) 75%);background-size:300% 100%;animation:xtv-shim 1.2s ease-in-out infinite}\
 .xtv-skel .a{width:40px;height:40px;flex:none}\
 .xtv-skel .l{display:flex;flex-direction:column;gap:8px;flex:1;padding-top:4px}\
@@ -658,7 +657,6 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
 .xtv-rail .down{width:2px;flex:1;min-height:12px;margin-top:4px;background:var(--thread)}\
 .xtv-av{width:40px;height:40px;border-radius:50%;object-fit:cover;background:var(--line);flex:none;display:block}\
 .xtv-main{flex:1;min-width:0;padding-bottom:12px}\
-.xtv-row.last .xtv-main{border-bottom:1px solid var(--line)}\
 .xtv-who{display:flex;gap:4px;align-items:baseline;min-width:0;white-space:nowrap}\
 .xtv-who b{font-weight:700;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}\
 .xtv-who .sub{color:var(--sub);overflow:hidden;text-overflow:ellipsis}\
@@ -697,15 +695,14 @@ box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
 .xtv-focal .xtv-text{font-size:17px;line-height:24px}\
 .xtv-focal .xtv-when{color:var(--sub);margin:16px 0 0;font-size:15px}\
 .xtv-focal .xtv-when b{color:var(--fg);font-weight:700}\
-.xtv-focal .xtv-acts{border-top:1px solid var(--line);margin:12px 0 0;max-width:none;padding:0 4px;height:48px;align-items:center}\
+.xtv-focal .xtv-acts{margin:12px 0 0;max-width:none;padding:0 4px;height:48px;align-items:center}\
 .xtv-focal .xtv-foot{margin:0 0 12px}\
 .xtv-reply-to{color:var(--sub);margin:4px 0 0}\
-.xtv-div{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);font-weight:700;font-size:17px;position:sticky;top:0;background:var(--bg);z-index:1}\
+.xtv-div{display:flex;align-items:center;justify-content:space-between;padding:20px 16px 6px;font-weight:700;font-size:17px}\
 .xtv-div .n{color:var(--sub);font-weight:400;font-size:15px}\
-.xtv-more{display:block;width:100%;appearance:none;border:0;border-bottom:1px solid var(--line);background:none;color:var(--accent);font:inherit;padding:16px;text-align:left;cursor:pointer;transition:background .2s}\
+.xtv-more{display:block;width:100%;appearance:none;border:0;background:none;color:var(--accent);font:inherit;padding:16px;text-align:left;cursor:pointer;transition:background .2s}\
 .xtv-more:hover{background:var(--hover)}\
 .xtv-end{display:flex;align-items:center;gap:12px;color:var(--sub);font-size:13px;padding:20px 16px 28px}\
-.xtv-end:before,.xtv-end:after{content:"";flex:1;height:1px;background:var(--line)}\
 .xtv-msg{color:var(--sub);text-align:center;padding:40px 16px}\
 .xtv-msg a{display:inline-block;margin-top:12px}\
 .xtv-spin{width:26px;height:26px;margin:40px auto;border-radius:50%;border:3px solid rgba(29,155,240,.2);border-top-color:var(--accent,#1d9bf0);animation:xtv-rot .75s linear infinite}\
