@@ -3,13 +3,13 @@
   "scripts": [
     {
       "name": "X Thread View",
-      "description": "Open posts and their nested replies full screen over the page, in X's look and icons, without leaving where you are.",
+      "description": "Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.",
       "sites": [
         "x.com",
         "twitter.com"
       ],
-      "url": "https://raw.githubusercontent.com/sinhong2011/mypack-extensions/6f4d341631df0f96048772595220482ab775574a/extensions/x-thread-view/x-thread-view.user.js",
-      "sha256": "dd5cfb4124720fb8a32f81660cf60fa2debf4d88b67fc073b932c6d92badcd37",
+      "url": "https://raw.githubusercontent.com/sinhong2011/mypack-extensions/2d10acb83fc5ed506259c87a106e8b571eb39177/extensions/x-thread-view/x-thread-view.user.js",
+      "sha256": "923a6aa5dbc25bca073fcdb11e9c0bd7f1b892dd32d29b99de198cf8a91cf29b",
       "homepage": "https://github.com/sinhong2011/mypack-extensions/tree/main/extensions/x-thread-view"
     }
   ]
