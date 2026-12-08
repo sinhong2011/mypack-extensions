@@ -16,11 +16,16 @@ Converts Simplified Chinese text on the page to Traditional Chinese with
 
 ## Sites
 
-Hub scripts must name their hosts (not every site). This extension matches common
-Simplified-Chinese content sites: Baidu, Bilibili, Zhihu, Weibo, Douban, QQ,
-163, Sina, Sohu, CSDN, Juejin, SSPAI, The Paper, 36Kr, IT Home, SMZDM,
-Xiaohongshu, Douyin, and Chinese Wikipedia. To cover another host, fork the
-script and add a `@match`.
+Default is **all sites**: the script uses `@match *://*/*`, so it runs on every
+http(s) page. MyPack treats that pattern as every page, as other userscript
+managers do.
+
+The Hub list MyPack reads cannot store the site `*`. The app catalog drops a
+hub entry whose `sites` contains `*`, `/`, `:` or a space, and it requires 1
+to 20 host names. No sister extension in this repo is global. The published Hub
+index writes the display label `all-sites` for this script. That label is only
+what the Hub card shows. Where the script runs is still its own
+`@match *://*/*`.
 
 ## What it asks for
 

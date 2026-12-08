@@ -51,7 +51,7 @@ for (const dir of readdirSync(root, { withFileTypes: true })) {
 
   const hosts = sites(meta);
   if (!hosts.length) bad(file, 'needs @match (or @include) patterns with a host');
-  if (hosts.includes('*')) bad(file, 'runs on every site: the Hub lists only scripts for named sites');
+  // All-site scripts (@match *://*/*) are allowed. build-index maps "*" to "all-sites".
   if (hosts.length > 20) bad(file, 'more than 20 sites');
   if (meta.exclude && !meta.match && !meta.include) bad(file, '@exclude without @match');
 

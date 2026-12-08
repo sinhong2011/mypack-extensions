@@ -17,7 +17,13 @@ node --test extensions/*/*.test.js
 
 - `@name` (40 characters at most, not taken), `@namespace`, `@description` (200 at most), `@version` as `1.2.3`.
   A changed script raises its `@version`, so apps see the update.
-- `@match` (or `@include`) patterns for the sites it runs on. The Hub lists only scripts for named sites, not every site.
+- `@match` (or `@include`) patterns for the sites it runs on. A script may use
+  `@match *://*/*` (all sites) when the feature is meant for every page, as
+  化簡為繁 does. MyPack's Hub catalog rejects a published `sites` value of `*`
+  (it must be a host name, 1 to 20 of them), so `tools/build-index.mjs` writes
+  the display label `all-sites` in the Hub list. The script itself still runs
+  everywhere because of its `@match`.
+
 - `@grant none`, or each GM function it uses, from those MyPack provides. `GM_xmlhttpRequest` needs a `@connect` for each
   host it talks to (`@connect *` is refused).
 - `@require` and `@resource` over `https://`, pinned to a version or commit (or given a `#sha256=` hash).
