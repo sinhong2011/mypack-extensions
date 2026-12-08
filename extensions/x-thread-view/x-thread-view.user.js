@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.3
+// @version      0.12.4
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -27,8 +27,9 @@
  *  - "Go to reply" closes the panels and shows that reply where it is on
  *    the page, highlighted.
  *  - A "Replies" bar and an end mark say where the replies start and end.
- *  - Photos open in a viewer over the panels (arrows, count), not on X's
- *    photo page. Esc closes the top layer; ⌘/Ctrl-click opens normally.
+ *  - Photos open in a soft glass viewer over the panels (rounded image,
+ *    frosted controls, arrows, count), not on X's photo page. Esc closes
+ *    the top layer; ⌘/Ctrl-click opens normally.
  *
  * Data: X loads a post with the GraphQL call "TweetDetail". The script
  * keeps the page's own request (its headers, signature included) and asks
@@ -709,15 +710,16 @@ box-shadow:var(--lift)}\
 @keyframes xtv-rot{to{transform:rotate(360deg)}}\
 @keyframes xtv-flash{0%,30%{background:rgba(29,155,240,.18)}100%{background:transparent}}\
 .xtv-flash{animation:xtv-flash 1.6s ease-out}\
-.xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center}\
+.xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);display:flex;align-items:center;justify-content:center;padding:24px}\
 @keyframes xtv-fade{from{opacity:0}to{opacity:1}}\
-.xtv-light img{max-width:calc(100vw - 160px);max-height:calc(100vh - 96px);object-fit:contain}\
-.xtv-light .lb{position:absolute;appearance:none;border:0;width:36px;height:36px;border-radius:50%;background:rgba(15,20,25,.75);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s}\
-.xtv-light .lb:hover{background:rgba(39,44,48,.75)}\
+.xtv-light img{max-width:min(920px,calc(100vw - 120px));max-height:calc(100vh - 96px);object-fit:contain;border-radius:24px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08)}\
+.xtv-light .lb{position:absolute;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:rgba(22,24,28,.62);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,transform .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
+.xtv-light .lb:hover{background:rgba(39,44,48,.78);transform:scale(1.04)}\
 .xtv-light .lb svg{width:20px;height:20px}\
-.xtv-light .x{top:12px;left:12px}.xtv-light .p{left:16px;top:50%;margin-top:-18px}.xtv-light .nx{right:16px;top:50%;margin-top:-18px}\
-.xtv-light .ct{position:absolute;top:18px;left:60px;color:#fff;font:600 15px -apple-system,sans-serif}\
-.xtv-light .go{position:absolute;bottom:16px;right:16px;appearance:none;border:0;border-radius:999px;background:rgba(15,20,25,.75);color:#fff;font:600 14px -apple-system,sans-serif;padding:8px 14px;cursor:pointer}';
+.xtv-light .x{top:18px;left:18px}.xtv-light .p{left:18px;top:50%;margin-top:-20px}.xtv-light .nx{right:18px;top:50%;margin-top:-20px}\
+.xtv-light .ct{position:absolute;top:22px;left:70px;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
+.xtv-light .go{position:absolute;bottom:20px;right:20px;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
+.xtv-light .go:hover{background:rgba(39,44,48,.78)}';
 
   var styled = false;
   function ensureStyle() {
@@ -1518,7 +1520,7 @@ box-shadow:var(--lift)}\
     box.go = go;
     document.body.appendChild(box);
     viewer = box;
-    anim(box, [{ backgroundColor: 'rgba(0,0,0,0)' }, { backgroundColor: 'rgba(0,0,0,.9)' }], { duration: 260, easing: EASE });
+    anim(box, [{ backgroundColor: 'rgba(6,8,12,0)' }, { backgroundColor: 'rgba(6,8,12,.42)' }], { duration: 280, easing: EASE });
     // Zoom from the thumbnail once the photo has its size.
     var from = onScreen(thumb);
     var zoom = function () {
@@ -1526,7 +1528,7 @@ box-shadow:var(--lift)}\
       if (!from || !to.width) { anim(img, [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE }); return; }
       var sx = from.width / to.width, sy = from.height / to.height;
       var dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
-      anim(img, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '0' }], { duration: 320, easing: EASE });
+      anim(img, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '24px' }], { duration: 320, easing: EASE });
     };
     if (img.complete && img.naturalWidth) zoom(); else img.addEventListener('load', zoom, { once: true });
   }
