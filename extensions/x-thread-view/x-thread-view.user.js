@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.7
+// @version      0.12.8
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -735,12 +735,12 @@ box-shadow:var(--lift)}\
 .xtv-light .go:hover{background:rgba(39,44,48,.78)}\
 .xtv-light.has-rail>img{max-height:calc(100vh - 176px)}\
 .xtv-light.has-rail .go{bottom:112px}\
-.xtv-light .rail{position:absolute;left:50%;bottom:max(16px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;gap:12px;align-items:center;max-width:min(760px,calc(100vw - 40px));padding:12px 14px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;border-radius:24px;background:rgba(22,24,28,.58);-webkit-backdrop-filter:blur(22px) saturate(1.4);backdrop-filter:blur(22px) saturate(1.4);border:1px solid rgba(255,255,255,.14);box-shadow:0 18px 48px rgba(0,0,0,.38);scrollbar-width:none}\
+.xtv-light .rail{position:absolute;left:50%;bottom:max(16px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;gap:12px;align-items:center;max-width:min(760px,calc(100vw - 40px));padding:6px 2px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;border-radius:0;-webkit-backdrop-filter:none;backdrop-filter:none;scrollbar-width:none}\
 .xtv-light .rail::-webkit-scrollbar{display:none}\
-.xtv-light .th{appearance:none;border:0;padding:0;flex:none;width:86px;height:64px;border-radius:14px;overflow:hidden;cursor:pointer;background:rgba(255,255,255,.08);outline:2px solid transparent;outline-offset:0;box-shadow:none;transform:scale(1);opacity:.62;transition:transform .34s cubic-bezier(.32,.72,0,1),opacity .28s ease,outline-color .28s ease,outline-offset .28s ease}\
-.xtv-light .th img{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.06);display:block;pointer-events:none}\
-.xtv-light .th:hover{opacity:.88;transform:scale(1.03)}\
-.xtv-light .th.on{opacity:1;transform:scale(1.06);outline-color:rgba(255,255,255,.92);outline-offset:2px;box-shadow:0 0 0 1px rgba(29,155,240,.55)}\
+.xtv-light .th{appearance:none;border:0;padding:0;flex:none;width:86px;height:64px;border-radius:14px;overflow:hidden;cursor:pointer;background:transparent;outline:2px solid transparent;outline-offset:2px;box-shadow:0 10px 28px rgba(0,0,0,.42);transform:scale(1);opacity:.7;transition:transform .34s cubic-bezier(.32,.72,0,1),opacity .28s ease,outline-color .28s ease,outline-offset .28s ease,box-shadow .34s cubic-bezier(.32,.72,0,1)}\
+.xtv-light .th img{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.06);display:block;pointer-events:none;border-radius:inherit}\
+.xtv-light .th:hover{opacity:.9;transform:scale(1.04)}\
+.xtv-light .th.on{opacity:1;transform:scale(1.07);outline-color:rgba(255,255,255,.92);outline-offset:3px;box-shadow:0 12px 32px rgba(0,0,0,.48),0 0 0 1px rgba(29,155,240,.55)}\
 @media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto}}';
 
   var styled = false;
