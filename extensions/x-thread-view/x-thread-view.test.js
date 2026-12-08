@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseDetail, renderText, statusIdOf, snapHeights, nearestSnap, shouldDismiss, rubberBand, dragOffset, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
+const { parseDetail, renderText, statusIdOf, snapHeights, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
 
 let clock = Date.UTC(2026, 0, 1);
 function tweet(id, handle, text, extra) {
@@ -161,4 +161,33 @@ test('rubberBand and dragOffset feel springy past the top edge', () => {
   assert.strictEqual(dragOffset(40), 40);
   assert.ok(dragOffset(-80) < 0);
   assert.ok(Math.abs(dragOffset(-80)) < 80);
+});
+
+test('stackPose steps a drawer behind back: 5% smaller, lifted so its top peeks 22px', () => {
+  const front = stackPose(0, 800, 800, 0);
+  assert.deepStrictEqual(front, { depth: 0, scale: 1, lift: 0, content: 1 });
+  const back = stackPose(1, 800, 800, 0);
+  assert.strictEqual(back.scale, 0.95);
+  // scale about the bottom drops the top by 40px; lift 40 + 22 peek
+  assert.ok(Math.abs(back.lift - 62) < 0.001);
+  assert.strictEqual(back.content, 0);
+  assert.strictEqual(stackPose(2, 800, 800, 0).scale, 0.9);
+  assert.strictEqual(stackPose(9, 800, 800, 0).scale, 0.84);
+});
+
+test('stackPose brings the stack forward with a swipe, and lifts a shorter drawer above the front one', () => {
+  const half = stackPose(1, 800, 800, 0.5);
+  assert.strictEqual(half.depth, 0.5);
+  assert.strictEqual(half.scale, 0.975);
+  assert.strictEqual(half.content, 0.5);
+  assert.strictEqual(stackPose(1, 800, 800, 1).scale, 1);
+  // back drawer is half height (400), front is full (800): lift covers the 400px gap + peek
+  const shorter = stackPose(1, 400, 800, 0);
+  assert.ok(Math.abs(shorter.lift - (20 + 22 + 400)) < 0.001);
+});
+
+test('poseTransform writes translate then scale, and adds a drag offset', () => {
+  assert.strictEqual(poseTransform(null, 0), 'translate3d(0,0px,0) scale(1)');
+  assert.strictEqual(poseTransform(null, 120), 'translate3d(0,120px,0) scale(1)');
+  assert.strictEqual(poseTransform(stackPose(1, 800, 800, 0), 0), 'translate3d(0,-62px,0) scale(0.95)');
 });

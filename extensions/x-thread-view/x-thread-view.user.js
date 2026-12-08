@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.10.0
+// @version      0.10.1
 // @description  Open posts and nested replies in bottom drawers over the page, with snap heights and swipe to dismiss, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -253,12 +253,39 @@
     return -rubberBand(-dy, 180);
   }
 
+  // Nested stack (pure), as shadcn's nested drawers: each drawer in front
+  // scales the ones behind down by 5% about their bottom edge and lifts
+  // them by 1rem, so a strip of each rounded top shows above the front one.
+  // progress (0..1) is how far the front drawer has been swiped down: the
+  // stack behind comes forward with it.
+  var STACK_STEP = 0.05;
+  var STACK_PEEK = 22;
+  var STACK_MIN_SCALE = 0.84;
+
+  function stackPose(depth, height, frontHeight, progress) {
+    var d = Math.max(0, (depth || 0) - Math.max(0, Math.min(1, progress || 0)));
+    if (d <= 0.001) return { depth: 0, scale: 1, lift: 0, content: 1 };
+    var scale = Math.max(STACK_MIN_SCALE, 1 - d * STACK_STEP);
+    var h = height || 0;
+    var front = frontHeight == null ? h : frontHeight;
+    var shorter = Math.max(0, front - h);
+    var lift = (1 - scale) * h + d * STACK_PEEK + shorter * Math.min(1, d);
+    return { depth: d, scale: scale, lift: lift, content: Math.max(0, 1 - d) };
+  }
+
+  function poseTransform(pose, dragY) {
+    var y = Math.round((-(pose ? pose.lift : 0) + (dragY || 0)) * 10) / 10;
+    var sc = Math.round((pose ? pose.scale : 1) * 10000) / 10000;
+    return 'translate3d(0,' + y + 'px,0) scale(' + sc + ')';
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module === 'object' && module.exports) {
       module.exports = {
         parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf,
         snapHeights: snapHeights, nearestSnap: nearestSnap, shouldDismiss: shouldDismiss,
         rubberBand: rubberBand, dragOffset: dragOffset,
+        stackPose: stackPose, poseTransform: poseTransform,
         DRAWER_FULL_INSET_REM: DRAWER_FULL_INSET_REM, DISMISS_MIN_PX: DISMISS_MIN_PX, DISMISS_RATIO: DISMISS_RATIO
       };
     }
@@ -480,34 +507,42 @@
   }
 
   var CSS = '\
-.xtv-layer{position:fixed;inset:0;z-index:2147483000;overflow:hidden;background:rgba(0,0,0,0);transition:background .34s cubic-bezier(.2,.8,.2,1)}\
-.xtv-layer.open{background:rgba(0,0,0,.45)}\
-.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--bar:rgba(255,255,255,.85);--skel:rgba(15,20,25,.06);--xtv-h:calc(100dvh - 6rem);\
+.xtv-layer{position:fixed;inset:0;z-index:2147483000;overflow:hidden;background:rgba(0,0,0,0);-webkit-backdrop-filter:blur(0);backdrop-filter:blur(0);transition:background .45s cubic-bezier(.32,.72,0,1),backdrop-filter .45s cubic-bezier(.32,.72,0,1),-webkit-backdrop-filter .45s cubic-bezier(.32,.72,0,1)}\
+.xtv-layer.open{background:var(--xtv-scrim,rgba(0,0,0,.3));-webkit-backdrop-filter:blur(6px) saturate(1.2);backdrop-filter:blur(6px) saturate(1.2)}\
+.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--skel:rgba(15,20,25,.06);--xtv-h:calc(100dvh - 6rem);\
+--edge:rgba(15,20,25,.08);--gloss:rgba(255,255,255,.9);--grip:rgba(15,20,25,.2);--lift:0 -1px 0 rgba(15,20,25,.04),0 -8px 24px rgba(15,20,25,.08),0 -28px 72px rgba(15,20,25,.18);\
 position:absolute;left:0;right:0;bottom:0;height:var(--xtv-h);max-height:calc(100dvh - 6rem);\
-background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:hidden;will-change:transform;\
-border-radius:16px 16px 0 0;\
-font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;box-shadow:0 -8px 28px rgba(0,0,0,.22)}\
-.xtv-grab{flex:none;display:flex;justify-content:center;align-items:center;padding:10px 0 2px;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}\
+background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:visible;will-change:transform;\
+border-radius:24px 24px 0 0;border:1px solid var(--edge);border-bottom:0;\
+transform-origin:50% 100%;\
+font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;\
+box-shadow:inset 0 1px 0 var(--gloss),var(--lift)}\
+.xtv-dlg:after{content:"";position:absolute;left:-1px;right:-1px;top:100%;height:50vh;background:var(--bg);pointer-events:none}\
+.xtv-grab{position:relative;z-index:3;flex:none;display:flex;justify-content:center;align-items:center;height:22px;padding:4px 0 0;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;transition:opacity .3s cubic-bezier(.32,.72,0,1)}\
 .xtv-grab:active{cursor:grabbing}\
-.xtv-handle{width:36px;height:5px;border-radius:999px;background:var(--sub);opacity:.45}\
-.xtv-dlg.dim .xtv-handle,.xtv-dlg.dark .xtv-handle{opacity:.55}\
+.xtv-handle{width:96px;height:5px;border-radius:999px;background:var(--grip);transition:background .2s,width .25s cubic-bezier(.32,.72,0,1)}\
+.xtv-grab:hover .xtv-handle{background:var(--sub)}\
+.xtv-dlg[data-swiping] .xtv-handle{width:112px;background:var(--sub)}\
 .xtv-dlg[data-swiping]{transition:none}\
-.xtv-dlg.dim{--bg:#15202b;--fg:#f7f9f9;--sub:#8b98a5;--line:#38444d;--thread:#38444d;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--bar:rgba(21,32,43,.75);--skel:rgba(255,255,255,.07)}\
-.xtv-dlg.dark{--bg:#000;--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--bar:rgba(0,0,0,.65);--skel:rgba(255,255,255,.07);box-shadow:0 -10px 30px rgba(0,0,0,.65)}\
+.xtv-dlg.dim{--fg:#f7f9f9;--sub:#8b98a5;--line:#38444d;--thread:#38444d;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
+--bg:#1e2732;--edge:rgba(255,255,255,.1);--gloss:rgba(255,255,255,.12);--grip:rgba(255,255,255,.28);--lift:0 -10px 30px rgba(0,0,0,.45),0 -30px 80px rgba(0,0,0,.35)}\
+.xtv-dlg.dark{--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
+--bg:#16181c;--edge:rgba(255,255,255,.16);--gloss:rgba(255,255,255,.14);--grip:rgba(255,255,255,.3);--lift:0 -10px 30px rgba(0,0,0,.7),0 -30px 90px rgba(0,0,0,.5)}\
 .xtv-dlg.under{pointer-events:none}\
-.xtv-shade{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .34s cubic-bezier(.2,.8,.2,1)}\
-.xtv-dlg.under .xtv-shade{opacity:.4}\
+.xtv-dlg.under>.xtv-grab{opacity:0}\
+.xtv-body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;border-radius:inherit;transition:opacity .3s cubic-bezier(.32,.72,0,1)}\
+.xtv-dlg.under>.xtv-body{opacity:0}\
 .xtv-col{max-width:600px;margin:0 auto;min-height:100%;border-left:1px solid var(--line);border-right:1px solid var(--line)}\
 @media (max-width:640px){.xtv-col{border:0}}\
 .xtv-dlg a{color:var(--accent);text-decoration:none}.xtv-dlg a:hover{text-decoration:underline}\
-.xtv-top{display:flex;align-items:center;gap:20px;height:53px;padding:0 16px;flex:none;z-index:2;background:var(--bar);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);touch-action:none}\
+.xtv-top{display:flex;align-items:center;gap:20px;height:53px;padding:0 16px;flex:none;z-index:2;background:transparent;touch-action:none}\
 .xtv-ttl{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}\
 .xtv-ttl h2{margin:0;font-size:20px;line-height:24px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .xtv-crumb{color:var(--sub);font-size:13px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .xtv-ib{appearance:none;border:0;background:transparent;color:var(--fg);width:34px;height:34px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none;transition:background .2s}\
 .xtv-ib:hover{background:var(--btnhover)}\
 .xtv-ib svg{width:20px;height:20px}\
-.xtv-scroll{flex:1;overflow-y:auto;overscroll-behavior:contain}\
+.xtv-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:env(safe-area-inset-bottom,0px)}\
 .xtv-ib svg,.xtv-act svg,.xtv-rp svg,.xtv-hrp svg,.xtv-badge svg,.xtv-light .lb svg{fill:currentColor}\
 .xtv-ib svg[fill=none],.xtv-act svg[fill=none],.xtv-rp svg[fill=none],.xtv-hrp svg[fill=none],.xtv-light .lb svg[fill=none]{fill:none}\
 .xtv-ib svg path[fill="none"],.xtv-act svg path[fill="none"]{fill:none}\
@@ -943,7 +978,7 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
   // ---- full-screen levels: a post opens over the page, its replies push on top ---------
 
   var layer = null;   // { root, theme, overflow }
-  var sheets = [];    // open levels, bottom first: { id, el, body, shade, name, from }
+  var sheets = [];    // open levels, bottom first: { id, el, body, pane, grab, scroll, name, from }
   var viewer = null;  // the photo viewer, when open
 
   function crumb() {
@@ -1010,21 +1045,24 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     body.appendChild(skeleton());
     col.appendChild(body);
     scroll.appendChild(col);
+    var pane = el('div', 'xtv-body');
+    pane.appendChild(bar);
+    pane.appendChild(scroll);
     sheet.appendChild(grab);
-    sheet.appendChild(bar);
-    sheet.appendChild(scroll);
-    var shade = el('div', 'xtv-shade');
-    sheet.appendChild(shade);
+    sheet.appendChild(pane);
     layer.root.appendChild(sheet);
-    var s = { id: id, el: sheet, body: body, scroll: scroll, shade: shade, name: '', from: from || null, snap: snapH, snaps: snaps };
+    var s = { id: id, el: sheet, body: body, pane: pane, grab: grab, scroll: scroll, name: '', from: from || null, snap: snapH, snaps: snaps };
     sheets.push(s);
     crumb();
     bindDrawer(s);
     if (!prev) {
       layer.root.classList.add('open');
-      anim(layer.root, [{ backgroundColor: 'rgba(0,0,0,0)' }, { backgroundColor: 'rgba(0,0,0,.45)' }], { duration: RISE, easing: EASE_OUT });
+      anim(layer.root, [
+        { backgroundColor: 'rgba(0,0,0,0)', backdropFilter: 'blur(0px)', webkitBackdropFilter: 'blur(0px)' },
+        { backgroundColor: scrim(1), backdropFilter: 'blur(6px) saturate(1.2)', webkitBackdropFilter: 'blur(6px) saturate(1.2)' }
+      ], { duration: RISE, easing: SHEET });
     } else {
-      park(prev, true);
+      restack(true);
     }
     rise(sheet);
     fill(s, body);
@@ -1040,13 +1078,26 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
   }
 
   // rise brings a level up from below the screen to its place.
-  var RISE = 460, SHEET = 'cubic-bezier(.32,.72,0,1)';
+  var RISE = 500, SHEET = 'cubic-bezier(.32,.72,0,1)', SETTLE = 'cubic-bezier(.22,1,.36,1)';
   function rise(sheet) {
-    anim(sheet, [{ transform: 'translateY(100%)' }, { transform: 'translateY(0)' }], { duration: RISE, easing: SHEET });
+    anim(sheet, [{ transform: 'translate3d(0,100%,0)' }, { transform: 'translate3d(0,0,0) scale(1)' }], { duration: RISE, easing: SHEET });
   }
   // sink takes a level back down below the screen.
   function sink(sheet) {
-    return anim(sheet, [{ transform: 'translateY(0)' }, { transform: 'translateY(100%)' }], { duration: 300, easing: EASE_OUT });
+    // Starts where the drawer is (a swipe may have pulled it down already).
+    var from = sheet.style.transform || 'translate3d(0,0,0) scale(1)';
+    return anim(sheet, [{ transform: from }, { transform: 'translate3d(0,calc(100% + 2rem),0)' }], { duration: 360, easing: SHEET });
+  }
+
+  function scrimFor(l, k) {
+    var th = l ? l.theme : 'light';
+    var base = th === 'light' ? 0.28 : th === 'dim' ? 0.36 : 0.5;
+    return 'rgba(0,0,0,' + (Math.round(base * k * 1000) / 1000) + ')';
+  }
+  // scrim: the overlay colour at opacity k (1 = open). Softer than a flat
+  // black dim, with a blur on the layer, the way shadcn's overlay reads.
+  function scrim(k) {
+    return scrimFor(layer, k);
   }
 
   function setSnap(s, height, animate) {
@@ -1066,17 +1117,34 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     }
   }
 
-  // park steps the level under the top one back (smaller, dimmed), or forward.
-  function park(s, under) {
-    s.el.classList.toggle('under', under);
-    s.el.setAttribute('aria-hidden', under ? 'true' : 'false');
-    if (under) s.el.setAttribute('data-nested-drawer-open', '');
-    else s.el.removeAttribute('data-nested-drawer-open');
-    s.el.style.transformOrigin = '50% 0';
-    var a = under ? 'scale(1) translateY(0)' : 'scale(.97) translateY(-8px)';
-    var b = under ? 'scale(.97) translateY(-8px)' : 'scale(1) translateY(0)';
-    s.el.style.transform = b;
-    anim(s.el, [{ transform: a }, { transform: b }], { duration: under ? RISE : 300, easing: under ? SHEET : EASE_OUT });
+  // restack puts every drawer where the stack wants it: the front one in
+  // place, the ones behind stepped back, scaled and lifted so their rounded
+  // tops peek out. progress follows a swipe down of the front drawer.
+  function restack(animate, progress, keepFront) {
+    var n = sheets.length;
+    if (!n) return;
+    var front = sheets[n - 1];
+    for (var i = 0; i < n; i++) {
+      var s = sheets[i];
+      var depth = n - 1 - i;
+      var pose = stackPose(depth, s.snap, front.snap, depth ? progress : 0);
+      var under = depth > 0;
+      s.el.classList.toggle('under', under);
+      s.el.setAttribute('aria-hidden', under ? 'true' : 'false');
+      if (under) s.el.setAttribute('data-nested-drawer-open', '');
+      else s.el.removeAttribute('data-nested-drawer-open');
+      var next = poseTransform(pose, 0);
+      var before = s.el.style.transform || 'translate3d(0,0,0) scale(1)';
+      if (keepFront && i === n - 1) continue; // the front one is being dragged
+      s.el.style.transform = next;
+      s.pose = pose;
+      var shown = String(Math.round(pose.content * 1000) / 1000);
+      if (s.pane) s.pane.style.opacity = shown;
+      if (s.grab) s.grab.style.opacity = shown;
+      if (animate && before !== next) {
+        anim(s.el, [{ transform: before }, { transform: next }], { duration: under ? RISE : 380, easing: SHEET });
+      }
+    }
   }
 
   // bindDrawer: swipe handle + top bar, drag down to dismiss / change snap.
@@ -1106,10 +1174,11 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
       if (drag.fromScroll && raw < 0) { raw = 0; }
       drag.dy = raw;
       var off = dragOffset(raw);
-      sheet.style.transform = 'translateY(' + off + 'px)';
+      sheet.style.transform = poseTransform(null, off);
+      var prog = Math.min(1, Math.max(0, off) / (s.snap || 400));
+      if (sheets.length > 1) restack(false, prog, true);
       if (layer && sheets[0] === s) {
-        var o = Math.max(0.15, 0.45 * (1 - Math.min(1, Math.max(0, off) / (s.snap || 400))));
-        layer.root.style.backgroundColor = 'rgba(0,0,0,' + o + ')';
+        layer.root.style.backgroundColor = scrim(Math.max(0.3, 1 - prog));
       }
       if (e.cancelable) e.preventDefault();
     }
@@ -1119,15 +1188,17 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
       var lastOff = dragOffset(dy);
       drag = null;
       sheet.removeAttribute('data-swiping');
-      sheet.style.transform = '';
       var h = s.snap || sheet.getBoundingClientRect().height;
       if (shouldDismiss(dy, h)) {
+        sheet.style.transform = poseTransform(null, lastOff);
         closeTop();
         return;
       }
       var projected = h - dy;
       setSnap(s, projected, true);
-      anim(sheet, [{ transform: 'translateY(' + lastOff + 'px)' }, { transform: 'translateY(0)' }], { duration: 280, easing: SHEET });
+      sheet.style.transform = poseTransform(null, 0);
+      anim(sheet, [{ transform: poseTransform(null, lastOff) }, { transform: poseTransform(null, 0) }], { duration: 420, easing: SETTLE });
+      if (sheets.length > 1) restack(true, 0);
       if (layer && sheets.length === 1) layer.root.style.backgroundColor = '';
     }
 
@@ -1223,7 +1294,7 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     var s = sheets.pop();
     if (!s) return;
     if (sheets.length) {
-      park(sheets[sheets.length - 1], false);
+      restack(true, 0);
       crumb();
       sink(s.el).finished.then(function () { s.el.remove(); });
       return;
@@ -1233,7 +1304,10 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     document.documentElement.style.overflow = l.overflow;
     l.root.classList.remove('open');
     var a = sink(s.el);
-    anim(l.root, [{ backgroundColor: 'rgba(0,0,0,.45)' }, { backgroundColor: 'rgba(0,0,0,0)' }], { duration: 300, easing: EASE_OUT });
+    anim(l.root, [
+      { backgroundColor: scrimFor(l, 1), backdropFilter: 'blur(6px) saturate(1.2)', webkitBackdropFilter: 'blur(6px) saturate(1.2)' },
+      { backgroundColor: 'rgba(0,0,0,0)', backdropFilter: 'blur(0px)', webkitBackdropFilter: 'blur(0px)' }
+    ], { duration: 360, easing: SHEET });
     l.root.style.pointerEvents = 'none';
     a.finished.then(function () { l.root.remove(); });
   }
