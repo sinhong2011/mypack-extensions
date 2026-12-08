@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "options": [
+    {
+      "key": "target",
+      "type": "select",
+      "label": "Traditional variant",
+      "description": "OpenCC conversion target. Default is Hong Kong Traditional (s2hk).",
+      "default": "s2hk",
+      "choices": [
+        { "value": "s2hk", "label": "Hong Kong (s2hk)" },
+        { "value": "s2t", "label": "OpenCC Traditional (s2t)" },
+        { "value": "s2tw", "label": "Taiwan (s2tw)" },
+        { "value": "s2twp", "label": "Taiwan + phrases (s2twp)" }
+      ]
+    }
+  ]
+}
