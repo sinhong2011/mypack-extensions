@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.9.1
-// @description  Open posts and their nested replies full screen over the page, in X's look and icons, without leaving where you are.
+// @version      0.10.0
+// @description  Open posts and nested replies in bottom drawers over the page, with snap heights and swipe to dismiss, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
 // @run-at       document-start
@@ -15,11 +15,11 @@
  * panel over the page instead, in X's own look, the way Hong Kong forums
  * open a post's replies:
  *
- *  - A post's 💬 N count shows its replies: they open in a panel, and the
+ *  - A post's 💬 N count shows its replies: they open in a bottom drawer, and the
  *    page, its route and scroll stay. (With no replies it does what X
  *    does.) Writing a reply moves to a ↩ in the post's header.
  *  - On a post's page a click on a reply opens it the same way.
- *  - In a panel, each post's 💬 N opens its replies in a new panel on top;
+ *  - In a drawer, each post's 💬 N opens its replies in a new drawer on top;
  *    the ones below stay, stepped back, so you see how deep you are, and
  *    closing the top one shows the one below as you left it.
  *  - "Go to reply" closes the panels and shows that reply where it is on
@@ -207,9 +207,60 @@
     return m ? m[1] : '';
   }
 
+
+  // Drawer math (pure; snap / dismiss / rubber-band). Heights follow a
+  // bottom drawer: half the viewport and nearly full (viewport minus
+  // 6rem), the way common drawer UIs size themselves.
+  var DRAWER_FULL_INSET_REM = 6;
+  var DISMISS_MIN_PX = 96;
+  var DISMISS_RATIO = 0.28;
+
+  function snapHeights(vh, remPx) {
+    remPx = remPx || 16;
+    var full = Math.max(120, Math.round(vh - DRAWER_FULL_INSET_REM * remPx));
+    var half = Math.max(96, Math.round(vh * 0.5));
+    if (half > full) half = full;
+    return [half, full];
+  }
+
+  function nearestSnap(height, snaps) {
+    if (!snaps || !snaps.length) return height;
+    var best = snaps[0], d = Math.abs(height - best);
+    for (var i = 1; i < snaps.length; i++) {
+      var di = Math.abs(height - snaps[i]);
+      if (di < d) { d = di; best = snaps[i]; }
+    }
+    return best;
+  }
+
+  // shouldDismiss: a downward drag past a floor closes that level.
+  function shouldDismiss(dy, height) {
+    if (!(dy > 0) || !(height > 0)) return false;
+    return dy >= Math.max(DISMISS_MIN_PX, height * DISMISS_RATIO);
+  }
+
+  // rubberBand: travel past an edge shrinks, so the sheet feels springy.
+  function rubberBand(overshoot, dim) {
+    if (!(overshoot > 0)) return 0;
+    dim = dim || 240;
+    return overshoot * dim / (dim + overshoot);
+  }
+
+  // dragOffset maps a raw finger delta to a sheet translateY: free
+  // downward, rubber-banded upward (past the expanded edge).
+  function dragOffset(dy) {
+    if (dy >= 0) return dy;
+    return -rubberBand(-dy, 180);
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module === 'object' && module.exports) {
-      module.exports = { parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf };
+      module.exports = {
+        parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf,
+        snapHeights: snapHeights, nearestSnap: nearestSnap, shouldDismiss: shouldDismiss,
+        rubberBand: rubberBand, dragOffset: dragOffset,
+        DRAWER_FULL_INSET_REM: DRAWER_FULL_INSET_REM, DISMISS_MIN_PX: DISMISS_MIN_PX, DISMISS_RATIO: DISMISS_RATIO
+      };
     }
     return;
   }
@@ -429,19 +480,27 @@
   }
 
   var CSS = '\
-.xtv-layer{position:fixed;inset:0;z-index:2147483000;overflow:hidden}\
-.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--bar:rgba(255,255,255,.85);--skel:rgba(15,20,25,.06);\
-position:absolute;inset:0;background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:hidden;will-change:transform;\
-font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;box-shadow:-10px 0 30px rgba(0,0,0,.18)}\
+.xtv-layer{position:fixed;inset:0;z-index:2147483000;overflow:hidden;background:rgba(0,0,0,0);transition:background .34s cubic-bezier(.2,.8,.2,1)}\
+.xtv-layer.open{background:rgba(0,0,0,.45)}\
+.xtv-dlg{--bg:#fff;--fg:#0f1419;--sub:#536471;--line:#eff3f4;--thread:#cfd9de;--hover:rgba(0,0,0,.03);--accent:#1d9bf0;--chip:rgba(29,155,240,.1);--chiphover:rgba(29,155,240,.2);--btnhover:rgba(15,20,25,.1);--bar:rgba(255,255,255,.85);--skel:rgba(15,20,25,.06);--xtv-h:calc(100dvh - 6rem);\
+position:absolute;left:0;right:0;bottom:0;height:var(--xtv-h);max-height:calc(100dvh - 6rem);\
+background:var(--bg);color:var(--fg);display:flex;flex-direction:column;overflow:hidden;will-change:transform;\
+border-radius:16px 16px 0 0;\
+font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;box-shadow:0 -8px 28px rgba(0,0,0,.22)}\
+.xtv-grab{flex:none;display:flex;justify-content:center;align-items:center;padding:10px 0 2px;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}\
+.xtv-grab:active{cursor:grabbing}\
+.xtv-handle{width:36px;height:5px;border-radius:999px;background:var(--sub);opacity:.45}\
+.xtv-dlg.dim .xtv-handle,.xtv-dlg.dark .xtv-handle{opacity:.55}\
+.xtv-dlg[data-swiping]{transition:none}\
 .xtv-dlg.dim{--bg:#15202b;--fg:#f7f9f9;--sub:#8b98a5;--line:#38444d;--thread:#38444d;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--bar:rgba(21,32,43,.75);--skel:rgba(255,255,255,.07)}\
-.xtv-dlg.dark{--bg:#000;--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--bar:rgba(0,0,0,.65);--skel:rgba(255,255,255,.07);box-shadow:0 -10px 30px rgba(0,0,0,.6)}\
+.xtv-dlg.dark{--bg:#000;--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--bar:rgba(0,0,0,.65);--skel:rgba(255,255,255,.07);box-shadow:0 -10px 30px rgba(0,0,0,.65)}\
 .xtv-dlg.under{pointer-events:none}\
 .xtv-shade{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .34s cubic-bezier(.2,.8,.2,1)}\
-.xtv-dlg.under .xtv-shade{opacity:.35}\
+.xtv-dlg.under .xtv-shade{opacity:.4}\
 .xtv-col{max-width:600px;margin:0 auto;min-height:100%;border-left:1px solid var(--line);border-right:1px solid var(--line)}\
 @media (max-width:640px){.xtv-col{border:0}}\
 .xtv-dlg a{color:var(--accent);text-decoration:none}.xtv-dlg a:hover{text-decoration:underline}\
-.xtv-top{display:flex;align-items:center;gap:20px;height:53px;padding:0 16px;position:sticky;top:0;z-index:2;background:var(--bar);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}\
+.xtv-top{display:flex;align-items:center;gap:20px;height:53px;padding:0 16px;flex:none;z-index:2;background:var(--bar);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);touch-action:none}\
 .xtv-ttl{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}\
 .xtv-ttl h2{margin:0;font-size:20px;line-height:24px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .xtv-crumb{color:var(--sub);font-size:13px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
@@ -909,8 +968,9 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     return box;
   }
 
-  // openSheet shows post id full screen: it rises from the bottom of the
-  // screen, over the page or over the level below (which steps back).
+  // openSheet shows post id in a bottom drawer: it rises from below, over
+  // the page or over the level under it (which steps back). Snap heights
+  // are half the viewport and nearly full (100dvh - 6rem).
   function openSheet(id, from) {
     ensureStyle();
     var prev = sheets[sheets.length - 1];
@@ -922,11 +982,18 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
       layer = { root: root, theme: th, overflow: document.documentElement.style.overflow };
       document.documentElement.style.overflow = 'hidden';
     }
+    var snaps = viewportSnaps();
+    var snapH = snaps[snaps.length - 1]; // open nearly full by default
     var sheet = el('div', 'xtv-dlg ' + layer.theme);
     sheet.setAttribute('role', 'dialog');
     sheet.setAttribute('aria-modal', 'true');
-    var scroll = el('div', 'xtv-scroll');
-    var col = el('div', 'xtv-col');
+    sheet.setAttribute('data-swipe-direction', 'down');
+    sheet.setAttribute('data-snap-points', '');
+    sheet.style.setProperty('--xtv-h', snapH + 'px');
+    if (snapH >= snaps[snaps.length - 1] - 1) sheet.setAttribute('data-expanded', '');
+    var grab = el('div', 'xtv-grab');
+    grab.setAttribute('aria-hidden', 'true');
+    grab.appendChild(el('div', 'xtv-handle'));
     var bar = el('div', 'xtv-top');
     bar.appendChild(button('xtv-ib', I('back'), W_.close, closeTop));
     var ttl = el('div', 'xtv-ttl', '<h2>' + esc(W_.post) + '</h2>');
@@ -937,27 +1004,39 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     open.title = W_.open;
     open.addEventListener('click', function (e) { e.preventDefault(); closeAll(function () { location.assign(open.href); }); });
     bar.appendChild(open);
+    var scroll = el('div', 'xtv-scroll');
+    var col = el('div', 'xtv-col');
     var body = el('div', '');
     body.appendChild(skeleton());
-    col.appendChild(bar);
     col.appendChild(body);
     scroll.appendChild(col);
+    sheet.appendChild(grab);
+    sheet.appendChild(bar);
     sheet.appendChild(scroll);
     var shade = el('div', 'xtv-shade');
     sheet.appendChild(shade);
     layer.root.appendChild(sheet);
-    var s = { id: id, el: sheet, body: body, shade: shade, name: '', from: from || null };
+    var s = { id: id, el: sheet, body: body, scroll: scroll, shade: shade, name: '', from: from || null, snap: snapH, snaps: snaps };
     sheets.push(s);
     crumb();
-    // Each level rises from the bottom of the screen into place, over a
-    // dimming page; the level under it steps back.
+    bindDrawer(s);
     if (!prev) {
-      anim(layer.root, [{ backgroundColor: 'rgba(0,0,0,0)' }, { backgroundColor: 'rgba(0,0,0,.4)' }], { duration: RISE, easing: EASE_OUT });
+      layer.root.classList.add('open');
+      anim(layer.root, [{ backgroundColor: 'rgba(0,0,0,0)' }, { backgroundColor: 'rgba(0,0,0,.45)' }], { duration: RISE, easing: EASE_OUT });
     } else {
       park(prev, true);
     }
     rise(sheet);
     fill(s, body);
+  }
+
+  function viewportSnaps() {
+    var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    var rem = 16;
+    try {
+      rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    } catch (e) {}
+    return snapHeights(vh, rem);
   }
 
   // rise brings a level up from below the screen to its place.
@@ -970,14 +1049,101 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     return anim(sheet, [{ transform: 'translateY(0)' }, { transform: 'translateY(100%)' }], { duration: 300, easing: EASE_OUT });
   }
 
+  function setSnap(s, height, animate) {
+    var snaps = s.snaps || viewportSnaps();
+    var h = nearestSnap(height, snaps);
+    s.snap = h;
+    s.snaps = snaps;
+    var full = snaps[snaps.length - 1];
+    if (h >= full - 1) s.el.setAttribute('data-expanded', '');
+    else s.el.removeAttribute('data-expanded');
+    if (animate && !RM && s.el.animate) {
+      var prev = s.el.getBoundingClientRect().height || h;
+      s.el.style.setProperty('--xtv-h', h + 'px');
+      anim(s.el, [{ height: prev + 'px' }, { height: h + 'px' }], { duration: 280, easing: SHEET });
+    } else {
+      s.el.style.setProperty('--xtv-h', h + 'px');
+    }
+  }
+
   // park steps the level under the top one back (smaller, dimmed), or forward.
   function park(s, under) {
-    var a = under ? 'scale(1)' : 'scale(.94)', b = under ? 'scale(.94)' : 'scale(1)';
-    s.el.style.transform = b;
     s.el.classList.toggle('under', under);
     s.el.setAttribute('aria-hidden', under ? 'true' : 'false');
+    if (under) s.el.setAttribute('data-nested-drawer-open', '');
+    else s.el.removeAttribute('data-nested-drawer-open');
     s.el.style.transformOrigin = '50% 0';
+    var a = under ? 'scale(1) translateY(0)' : 'scale(.97) translateY(-8px)';
+    var b = under ? 'scale(.97) translateY(-8px)' : 'scale(1) translateY(0)';
+    s.el.style.transform = b;
     anim(s.el, [{ transform: a }, { transform: b }], { duration: under ? RISE : 300, easing: under ? SHEET : EASE_OUT });
+  }
+
+  // bindDrawer: swipe handle + top bar, drag down to dismiss / change snap.
+  function bindDrawer(s) {
+    var sheet = s.el;
+    var grab = sheet.querySelector('.xtv-grab');
+    var bar = sheet.querySelector('.xtv-top');
+    var scroll = s.scroll;
+    var drag = null;
+
+    function onDown(e, fromScroll) {
+      if (e.button != null && e.button !== 0) return;
+      if (sheets[sheets.length - 1] !== s) return;
+      if (viewer) return;
+      if (fromScroll && scroll.scrollTop > 0) return;
+      var y = e.clientY != null ? e.clientY : (e.touches && e.touches[0] && e.touches[0].clientY);
+      if (y == null) return;
+      drag = { y0: y, dy: 0, fromScroll: !!fromScroll, pid: e.pointerId };
+      sheet.setAttribute('data-swiping', '');
+      try { if (e.pointerId != null) sheet.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+    function onMove(e) {
+      if (!drag) return;
+      var y = e.clientY != null ? e.clientY : (e.touches && e.touches[0] && e.touches[0].clientY);
+      if (y == null) return;
+      var raw = y - drag.y0;
+      if (drag.fromScroll && raw < 0) { raw = 0; }
+      drag.dy = raw;
+      var off = dragOffset(raw);
+      sheet.style.transform = 'translateY(' + off + 'px)';
+      if (layer && sheets[0] === s) {
+        var o = Math.max(0.15, 0.45 * (1 - Math.min(1, Math.max(0, off) / (s.snap || 400))));
+        layer.root.style.backgroundColor = 'rgba(0,0,0,' + o + ')';
+      }
+      if (e.cancelable) e.preventDefault();
+    }
+    function onUp() {
+      if (!drag) return;
+      var dy = drag.dy;
+      var lastOff = dragOffset(dy);
+      drag = null;
+      sheet.removeAttribute('data-swiping');
+      sheet.style.transform = '';
+      var h = s.snap || sheet.getBoundingClientRect().height;
+      if (shouldDismiss(dy, h)) {
+        closeTop();
+        return;
+      }
+      var projected = h - dy;
+      setSnap(s, projected, true);
+      anim(sheet, [{ transform: 'translateY(' + lastOff + 'px)' }, { transform: 'translateY(0)' }], { duration: 280, easing: SHEET });
+      if (layer && sheets.length === 1) layer.root.style.backgroundColor = '';
+    }
+
+    function ptrDown(e) { onDown(e, false); }
+    function ptrDownScroll(e) {
+      if (scroll.scrollTop > 0) return;
+      onDown(e, true);
+    }
+    [grab, bar].forEach(function (node) {
+      if (!node) return;
+      node.addEventListener('pointerdown', ptrDown);
+    });
+    scroll.addEventListener('pointerdown', ptrDownScroll);
+    sheet.addEventListener('pointermove', onMove);
+    sheet.addEventListener('pointerup', onUp);
+    sheet.addEventListener('pointercancel', onUp);
   }
 
   // fill loads a panel: the post it answers, the post, "Replies", the
@@ -1065,8 +1231,9 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     var l = layer;
     layer = null;
     document.documentElement.style.overflow = l.overflow;
+    l.root.classList.remove('open');
     var a = sink(s.el);
-    anim(l.root, [{ backgroundColor: 'rgba(0,0,0,.4)' }, { backgroundColor: 'rgba(0,0,0,0)' }], { duration: 300, easing: EASE_OUT });
+    anim(l.root, [{ backgroundColor: 'rgba(0,0,0,.45)' }, { backgroundColor: 'rgba(0,0,0,0)' }], { duration: 300, easing: EASE_OUT });
     l.root.style.pointerEvents = 'none';
     a.finished.then(function () { l.root.remove(); });
   }
@@ -1078,6 +1245,7 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
     layer = null;
     sheets = [];
     document.documentElement.style.overflow = l.overflow;
+    l.root.classList.remove('open');
     l.root.style.pointerEvents = 'none';
     anim(l.root, [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT }).finished.then(function () {
       l.root.remove();

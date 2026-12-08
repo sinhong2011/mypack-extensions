@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseDetail, renderText, statusIdOf } = require('./x-thread-view.user.js');
+const { parseDetail, renderText, statusIdOf, snapHeights, nearestSnap, shouldDismiss, rubberBand, dragOffset, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
 
 let clock = Date.UTC(2026, 0, 1);
 function tweet(id, handle, text, extra) {
@@ -133,4 +133,32 @@ test('renderText shows X\'s entities as characters, escaped once', () => {
   const d = parseDetail({ data: { threaded_conversation_with_injections_v2: { instructions: [{ type: 'TimelineAddEntries',
     entries: [{ entryId: 'tweet-8', content: { itemContent: item(tweet('8', 'a', 'chips &amp; cars &lt;3')) } }] }] } } }, '8');
   assert.strictEqual(renderText(d.focal), 'chips &amp; cars &lt;3');
+});
+
+test('snapHeights is half viewport and nearly full (minus 6rem)', () => {
+  assert.deepStrictEqual(snapHeights(800, 16), [400, 704]);
+  assert.deepStrictEqual(snapHeights(100, 16), [96, 120]);
+});
+
+test('nearestSnap picks the closest height', () => {
+  assert.strictEqual(nearestSnap(390, [400, 704]), 400);
+  assert.strictEqual(nearestSnap(600, [400, 704]), 704);
+  assert.strictEqual(nearestSnap(580, [400, 704]), 704);
+});
+
+test('shouldDismiss needs a clear downward pull', () => {
+  assert.strictEqual(shouldDismiss(0, 400), false);
+  assert.strictEqual(shouldDismiss(-20, 400), false);
+  assert.strictEqual(shouldDismiss(50, 400), false);
+  assert.strictEqual(shouldDismiss(DISMISS_MIN_PX, 200), true);
+  assert.ok(shouldDismiss(Math.ceil(400 * DISMISS_RATIO), 400));
+});
+
+test('rubberBand and dragOffset feel springy past the top edge', () => {
+  assert.strictEqual(rubberBand(0), 0);
+  assert.ok(rubberBand(100, 240) < 100);
+  assert.ok(rubberBand(100, 240) > 50);
+  assert.strictEqual(dragOffset(40), 40);
+  assert.ok(dragOffset(-80) < 0);
+  assert.ok(Math.abs(dragOffset(-80)) < 80);
 });
