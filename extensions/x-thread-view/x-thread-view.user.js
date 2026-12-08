@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.10.0
+// @version      0.11.0
 // @description  Open posts and nested replies in bottom drawers over the page, with snap heights and swipe to dismiss, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
 // @run-at       document-start
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @resource     mypack-options options.json
 // ==/UserScript==
 
 /*
@@ -983,7 +985,13 @@ font:15px/20px TwitterChirp,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,H
       document.documentElement.style.overflow = 'hidden';
     }
     var snaps = viewportSnaps();
-    var snapH = snaps[snaps.length - 1]; // open nearly full by default
+    var prefer = 'half';
+    try {
+      if (typeof GM_getValue === 'function') prefer = GM_getValue('defaultSnap', 'half');
+    } catch (e) {}
+    var snapH = (prefer === 'full' || prefer === 'nearly-full')
+      ? snaps[snaps.length - 1]
+      : snaps[0]; // half
     var sheet = el('div', 'xtv-dlg ' + layer.theme);
     sheet.setAttribute('role', 'dialog');
     sheet.setAttribute('aria-modal', 'true');

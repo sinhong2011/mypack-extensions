@@ -64,7 +64,28 @@ for (const dir of readdirSync(root, { withFileTypes: true })) {
     bad(file, 'GM_xmlhttpRequest needs @connect for each host it talks to');
   }
   for (const c of meta.connect || []) if (c === '*') bad(file, '@connect * lets it reach anything: name the hosts');
-  for (const r of [...(meta.require || []), ...(meta.resource || []).map((x) => x.split(/\s+/)[1] || '')]) {
+  const resources = meta.resource || [];
+  for (const line of resources) {
+    const parts = String(line).trim().split(/\s+/);
+    const name = parts[0] || '';
+    const url = parts.slice(1).join(' ') || '';
+    if (name === 'mypack-options' && url && !url.includes('://')) {
+      const local = join(root, slug, url);
+      if (!existsSync(local)) bad(file, `@resource mypack-options points at missing ${url}`);
+      else {
+        try { JSON.parse(readFileSync(local, 'utf8')); }
+        catch { bad(file, 'options.json is not valid JSON'); }
+      }
+      continue;
+    }
+  }
+  for (const r of [...(meta.require || []), ...resources.map((x) => String(x).trim().split(/\s+/).slice(1).join(' ') || '')]) {
+    if (!r) continue;
+    const isLocalOpt = resources.some((line) => {
+      const p = String(line).trim().split(/\s+/);
+      return p[0] === 'mypack-options' && p.slice(1).join(' ') === r && !r.includes('://');
+    });
+    if (isLocalOpt) continue;
     if (!/^https:\/\//.test(r)) bad(file, `@require/@resource must be https:// (${r})`);
     else if (!/[@/](v?\d+\.\d+\.\d+|[0-9a-f]{40})[/@]|#sha(256|384|512)[-=]/.test(r)) {
       bad(file, `pin @require/@resource to a version or commit, or give a #sha256= hash (${r})`);

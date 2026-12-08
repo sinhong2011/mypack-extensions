@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "options": [
+    {
+      "key": "defaultSnap",
+      "type": "select",
+      "label": "Default drawer height",
+      "description": "Height when a thread drawer opens.",
+      "default": "half",
+      "choices": [
+        {
+          "value": "half",
+          "label": "Half"
+        },
+        {
+          "value": "full",
+          "label": "Nearly full"
+        }
+      ]
+    }
+  ]
+}
