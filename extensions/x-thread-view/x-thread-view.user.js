@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.13
+// @version      0.12.14
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -1782,6 +1782,9 @@ box-shadow:var(--lift)}\
     viewer = null;
     document.removeEventListener('touchmove', onLightTouchMove, { capture: true });
     if (!v) { unlockPageScroll(); return; }
+    // Pausing a <video> can blank its frame in WebKit, and video-ready hides
+    // the poster. Put the poster back before pausing, or the close is a black screen.
+    if (v.restorePoster) v.restorePoster();
     if (v.stopMedia) v.stopMedia();
     v.style.pointerEvents = 'none';
     var finish = function () {
@@ -1811,6 +1814,16 @@ box-shadow:var(--lift)}\
     stage.appendChild(vid);
     box.appendChild(stage);
     box.stopMedia = function () { try { vid.pause(); } catch (e) {} };
+    box.restorePoster = function () {
+      img.style.transition = 'none';
+      vid.style.transition = 'none';
+      stage.classList.remove('video-ready');
+      vid.controls = false;
+      vid.style.opacity = '0';
+      vid.style.visibility = 'hidden';
+      img.style.opacity = '1';
+      img.style.display = '';
+    };
     box.appendChild(button('lb x', I('close'), W_.close, closeViewer));
     var ct = el('div', 'ct');
     var many = shots.length > 1;
@@ -2089,9 +2102,11 @@ box-shadow:var(--lift)}\
       var from = visual.getBoundingClientRect();
       var to = onScreen(origin);
       var jobs = [];
+      // Do not animate backdrop-filter. WebKit can paint that animation as a
+      // solid black sheet over the page.
       var fadeGlass = [
-        { backgroundColor: 'rgba(6,8,12,.42)', backdropFilter: 'blur(28px) saturate(1.35)', webkitBackdropFilter: 'blur(28px) saturate(1.35)' },
-        { backgroundColor: 'rgba(6,8,12,0)', backdropFilter: 'blur(0px) saturate(1)', webkitBackdropFilter: 'blur(0px) saturate(1)' }
+        { backgroundColor: 'rgba(6,8,12,.42)' },
+        { backgroundColor: 'rgba(6,8,12,0)' }
       ];
       jobs.push(anim(box, fadeGlass, { duration: 320, easing: EASE_OUT }).finished);
       var chrome = box.querySelectorAll('.lb, .ct, .go, .rail');
@@ -2110,10 +2125,11 @@ box-shadow:var(--lift)}\
         for (var p = 0; p < pieces.length; p++) {
           var piece = pieces[p];
           if (piece.style.display === 'none') continue;
+          // Keep the picture opaque while it flies back to the thumbnail.
+          // Fading it out leaves only the dark backdrop.
           jobs.push(anim(piece, [
-            { transform: startTf, opacity: getComputedStyle(piece).opacity, offset: 0 },
-            { opacity: getComputedStyle(piece).opacity, offset: 0.72 },
-            { transform: endTf, opacity: 0, offset: 1 }
+            { transform: startTf },
+            { transform: endTf }
           ], { duration: 320, easing: EASE_OUT }).finished);
         }
       } else {
