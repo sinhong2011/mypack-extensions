@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseDetail, renderText, statusIdOf, photoIndexFromHref, mediaIndexFromHref, mediaStemOf, isFileVideoUrl, mediaUrlOf, snapHeights, snapPoints, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, normalizePlacement, normalizeSnapPref, resolveDefaultSnap, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
+const { parseDetail, renderText, statusIdOf, photoIndexFromHref, mediaIndexFromHref, mediaStemOf, isFileVideoUrl, isExtendLabel, mediaUrlOf, snapHeights, snapPoints, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, normalizePlacement, normalizeSnapPref, resolveDefaultSnap, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
 
 let clock = Date.UTC(2026, 0, 1);
 function tweet(id, handle, text, extra) {
@@ -308,4 +308,13 @@ test('renderTranslation escapes and links mentions, hashtags and urls', () => {
   assert.ok(html.includes('<a href="/bob">@bob</a>'), html);
   assert.ok(html.includes('<a href="/hashtag/%E9%A6%99%E6%B8%AF">#香港</a>'), html);
   assert.ok(html.includes('<a href="https://example.com/a" target="_blank" rel="noopener">https://example.com/a</a>'), html);
+});
+
+test('isExtendLabel matches X extend / full screen controls, not play or pause', () => {
+  for (const l of ['Full screen', 'Fullscreen', 'Enter full screen', 'Extend', 'Expand', '全螢幕', '全屏', '全畫面']) {
+    assert.equal(isExtendLabel(l), true, l);
+  }
+  for (const l of ['Pause', 'Play', 'Mute', 'Video Settings', 'Picture-in-Picture', 'Exit full screen', '', null]) {
+    assert.equal(isExtendLabel(l), false, String(l));
+  }
 });
