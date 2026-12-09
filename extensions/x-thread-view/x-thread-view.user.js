@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.27
+// @version      0.12.28
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -911,7 +911,7 @@ box-shadow:var(--lift)}\
 @keyframes xtv-rot{to{transform:rotate(360deg)}}\
 @keyframes xtv-flash{0%,30%{background:rgba(29,155,240,.18)}100%{background:transparent}}\
 .xtv-flash{animation:xtv-flash 1.6s ease-out}\
-.xtv-light{position:fixed;inset:0;z-index:2147483010;background:transparent;display:flex;align-items:center;justify-content:center;padding:56px 56px 56px;touch-action:none;overscroll-behavior:none;transition:padding .42s cubic-bezier(.32,.72,0,1)}\
+.xtv-light{position:fixed;inset:0;z-index:2147483010;background:transparent;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:12px;padding:56px 56px 56px;touch-action:none;overscroll-behavior:none;transition:padding .42s cubic-bezier(.32,.72,0,1),gap .42s cubic-bezier(.32,.72,0,1)}\
 .xtv-light::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);opacity:0;transition:opacity 350ms linear(0, 0.042 5%, 0.141 10%, 0.267 15%, 0.399 20%, 0.526 25%, 0.639 30%, 0.735 35%, 0.813 40%, 0.875 45%, 0.922 50%, 0.957 55%, 0.981 60%, 0.997 65%, 1.007 70%, 1.012 75%, 1.015 80%, 1.015 85%, 1.014 90%, 1.012 95%, 1)}\
 .xtv-light.xtv-shade-on::before{opacity:1}\
 .xtv-light.xtv-closing::before{opacity:0;transition-duration:233ms;transition-timing-function:linear(0, 0.041 5%, 0.133 10%, 0.246 15%, 0.363 20%, 0.472 25%, 0.570 30%, 0.654 35%, 0.725 40%, 0.784 45%, 0.832 50%, 0.871 55%, 0.902 60%, 0.927 65%, 0.946 70%, 0.962 75%, 0.974 80%, 0.983 85%, 0.990 90%, 0.996 95%, 1)}\
@@ -920,7 +920,7 @@ box-shadow:var(--lift)}\
 article.xtv-ad>.xtv-ad-toggle{display:block}\
 article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 @keyframes xtv-fade{from{opacity:0}to{opacity:1}}\
-.xtv-light .stage{position:relative;z-index:1;flex:1;min-width:0;min-height:0;width:100%;height:100%;display:grid;place-items:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
+.xtv-light .stage{position:relative;z-index:1;flex:1 1 0;min-width:0;min-height:0;width:100%;height:auto;display:grid;place-items:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
 .xtv-light .stage.zoomed{cursor:grab}\
 .xtv-light .stage.zoomed.dragging{cursor:grabbing}\
 .xtv-light .stage>video{transform-origin:center center;will-change:transform;grid-area:1/1;max-width:100%;max-height:100%;object-fit:contain;border-radius:20px;background:#000;opacity:0;pointer-events:none;transition:opacity .18s ease}\
@@ -942,16 +942,18 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 .xtv-light .ct{position:relative;z-index:5;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:transparent;border:0;box-shadow:none}\
 .xtv-light .go{position:absolute;z-index:5;top:18px;right:66px;bottom:auto;appearance:none;border:0;border-radius:999px;background:transparent;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;box-shadow:none}\
 .xtv-light .go:hover{background:transparent}\
-.xtv-light.has-rail{padding-bottom:76px}\
+.xtv-light.has-rail{padding-bottom:max(14px,env(safe-area-inset-bottom,0px))}\
 .xtv-light.xtv-vbelow{padding-bottom:116px}\
 .xtv-light.xtv-vbelow.has-rail{padding-bottom:140px}\
 .xtv-light.xtv-clean.xtv-vbelow,.xtv-light.xtv-clean.xtv-vbelow.has-rail{padding-bottom:16px}\
-.xtv-light.xtv-clean{padding:16px}\
+.xtv-light.xtv-clean{padding:16px;gap:0}\
 .xtv-light.xtv-clean.has-rail{padding-bottom:16px}\
 .xtv-light .lb,.xtv-light .tl,.xtv-light .go,.xtv-light .rail,.xtv-light .vbar,.xtv-light .zoom{transition:opacity .42s cubic-bezier(.32,.72,0,1)}\
 .xtv-light.xtv-closing .lb,.xtv-light.xtv-closing .tl,.xtv-light.xtv-closing .ct,.xtv-light.xtv-closing .go,.xtv-light.xtv-closing .rail,.xtv-light.xtv-closing .vbar,.xtv-light.xtv-closing .zoom{opacity:0;pointer-events:none}\
 .xtv-light.xtv-clean .lb,.xtv-light.xtv-clean .tl,.xtv-light.xtv-clean .go,.xtv-light.xtv-clean .rail,.xtv-light.xtv-clean .vbar{opacity:0;pointer-events:none}\
-.xtv-light .rail{position:absolute;z-index:4;left:50%;bottom:max(14px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:inline-flex;width:max-content;max-width:calc(100vw - 140px);gap:8px;align-items:center;padding:4px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;scrollbar-width:none}\
+.xtv-light .rail{transition:opacity .42s cubic-bezier(.32,.72,0,1),max-height .42s cubic-bezier(.32,.72,0,1),padding .42s cubic-bezier(.32,.72,0,1)}\
+.xtv-light.xtv-clean .rail{max-height:0;padding-top:0;padding-bottom:0}\
+.xtv-light .rail{position:relative;z-index:4;align-self:center;flex:none;display:flex;width:max-content;max-width:calc(100% - 28px);max-height:64px;gap:8px;align-items:center;padding:4px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;scrollbar-width:none}\
 .xtv-light .rail::-webkit-scrollbar{display:none}\
 .xtv-light .vbar{position:absolute;z-index:6;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;width:min(560px,calc(100% - 24px));padding:6px 12px 6px 6px;border-radius:999px;background:rgba(22,24,28,.66);color:#fff;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28);font:600 12px -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;touch-action:none}\
 .xtv-light .vbar[hidden]{display:none}\
@@ -976,7 +978,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 .xtv-light .th img{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.04);display:block;pointer-events:none;border-radius:inherit}\
 .xtv-light .th:hover{opacity:.82}\
 .xtv-light .th.on{opacity:1;outline-color:rgba(255,255,255,.88);box-shadow:0 8px 20px rgba(0,0,0,.4)}\
-@media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto}.xtv-light .frame>img{transition:none}}';
+@media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto;transition:none}.xtv-light{transition:none}.xtv-light .frame>img{transition:none}}';
 
   var styled = false;
   function ensureStyle() {
@@ -2659,14 +2661,49 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       return Math.sqrt(dx * dx + dy * dy);
     }
     // X's own player controls inside the viewer: let X handle the pointer.
-    function onPlayerControl(t) {
-      if (!adopted || !t || !t.closest || !adopted.node.contains(t)) return false;
-      return !!t.closest('button, [role="button"], [role="slider"], [role="menu"], [role="menuitem"], input, a');
+    // Uses the event path, so a control inside a shadow root is found too.
+    var CONTROL_SEL = 'button, [role="button"], [role="slider"], [role="progressbar"], [role="menu"], [role="menuitem"], input, select, a';
+    var CONTROL_LABEL = /(^|[^a-z])(play|pause|mute|unmute|volume|seek|progress|settings|playback speed|speed|captions?|subtitles?|picture.in.picture|pip|quality|full ?screen|extend|expand)([^a-z]|$)|播放|暫停|暂停|靜音|静音|音量|字幕|設定|设置|畫質|画质|全螢幕|全屏|全畫面/i;
+    function eventPath(e) {
+      var path = null;
+      if (e && e.composedPath) { try { path = e.composedPath(); } catch (err) { path = null; } }
+      if (!path || !path.length) {
+        path = [];
+        for (var n = e && e.target; n; n = n.parentNode) path.push(n);
+      }
+      return path;
+    }
+    function onPlayerControl(e) {
+      if (!adopted || !e) return false;
+      var path = eventPath(e);
+      var inside = false;
+      for (var i = 0; i < path.length; i++) if (path[i] === adopted.node) { inside = true; break; }
+      if (!inside && e.target && adopted.node.contains && adopted.node.contains(e.target)) inside = true;
+      if (!inside) return false;
+      for (var j = 0; j < path.length; j++) {
+        var n = path[j];
+        if (n === adopted.node) break;
+        if (!n || n.nodeType !== 1 || !n.getAttribute) continue;
+        if (n.matches && n.matches(CONTROL_SEL)) return true;
+        var label = (n.getAttribute('aria-label') || '') + ' ' + (n.getAttribute('title') || '');
+        if (label.trim() && CONTROL_LABEL.test(label)) return true;
+      }
+      return false;
+    }
+    // Capture the pointer only after it moves (a drag or a pinch). A plain
+    // click is never captured, so it reaches the element under it, such as
+    // X's video controls.
+    var downX = 0, downY = 0, captured = {}, downControl = {};
+    function captureLater(e) {
+      if (captured[e.pointerId] || downControl[e.pointerId]) return;
+      if (Math.abs(e.clientX - downX) <= 6 && Math.abs(e.clientY - downY) <= 6 && pointers.size < 2) return;
+      try { stage.setPointerCapture(e.pointerId); captured[e.pointerId] = true; } catch (err) {}
     }
     stage.addEventListener('pointerdown', function (e) {
       if (e.button != null && e.button !== 0) return;
-      if (onPlayerControl(e.target)) return;
-      stage.setPointerCapture(e.pointerId);
+      if (pointers.size === 0) { downX = e.clientX; downY = e.clientY; }
+      downControl[e.pointerId] = onPlayerControl(e);
+      if (downControl[e.pointerId]) return;
       pointers.set(e.pointerId, e);
       if (pointers.size === 2) {
         var pts = Array.from(pointers.values());
@@ -2681,6 +2718,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     stage.addEventListener('pointermove', function (e) {
       if (!pointers.has(e.pointerId)) return;
       pointers.set(e.pointerId, e);
+      captureLater(e);
       if (pointers.size === 2) {
         var pts = Array.from(pointers.values());
         var d = dist(pts[0], pts[1]) || 1;
@@ -2722,7 +2760,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     stage.addEventListener('pointerup', function (e) {
       if (e.button != null && e.button !== 0) return;
       if (tapMoved || pointers.size > 0) return;
-      if (onPlayerControl(e.target)) return;
+      if (downControl[e.pointerId] || onPlayerControl(e)) return;
       cancelCleanToggle();
       cleanTimer = setTimeout(function () {
         cleanTimer = 0;
