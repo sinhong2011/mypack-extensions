@@ -17,6 +17,15 @@ if (!/^[\w.-]+\/[\w.-]+$/.test(args.repo || '') || !/^[0-9a-f]{40}$/.test(args.c
   process.exit(2);
 }
 
+
+// MyPack's Hub catalog drops an entry whose sites contain "*", and needs 1 to
+// 20 host names. An all-site script (@match *://*/*) is listed as "all-sites"
+// for display. The script's own @match still decides where it runs.
+function hubSites(list) {
+  if (list.length === 1 && list[0] === '*') return ['all-sites'];
+  return list;
+}
+
 const scripts = [];
 for (const dir of readdirSync('extensions', { withFileTypes: true }).filter((d) => d.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
   const path = `extensions/${dir.name}/${dir.name}.user.js`;
@@ -27,7 +36,7 @@ for (const dir of readdirSync('extensions', { withFileTypes: true }).filter((d) 
     name: one(meta, 'name'),
     description: one(meta, 'description'),
     author: one(meta, 'author') || undefined,
-    sites: sites(meta),
+    sites: hubSites(sites(meta)),
     url: `https://raw.githubusercontent.com/${args.repo}/${args.commit}/${path}`,
     sha256: createHash('sha256').update(buf).digest('hex'),
     homepage: `https://github.com/${args.repo}/tree/main/extensions/${dir.name}`

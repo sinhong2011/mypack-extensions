@@ -6,6 +6,7 @@ format: MyPack apps (runtime 1.0.12 or later) run them, and so do Violentmonkey,
 | Extension | Sites | What it does |
 | --- | --- | --- |
 | [X Thread View](extensions/x-thread-view) | x.com, twitter.com | Opens a post and its nested replies full screen over the page, without leaving where you are. |
+| [化簡為繁](extensions/jian-to-fan) | All sites | Converts Simplified Chinese page text to Traditional (Hong Kong by default) with OpenCC. |
 
 ## How the Hub stays what was reviewed
 
