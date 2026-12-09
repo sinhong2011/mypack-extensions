@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.9
+// @version      0.12.10
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -209,10 +209,28 @@
     var m = /\/status\/(\d+)/.exec(String(href || ''));
     return m ? m[1] : '';
   }
-  // photoIndexFromHref: X's /status/<id>/photo/N links are 1-based.
+  // photoIndexFromHref: X's /status/<id>/photo/N and /video/N links are
+  // 1-based positions among all media of the post (photos and videos).
   function photoIndexFromHref(href) {
-    var m = /\/photo\/(\d+)/.exec(String(href || ''));
+    var m = /\/(?:photo|video)\/(\d+)(?:[/?#]|$)/.exec(String(href || ''));
     return m ? Math.max(0, parseInt(m[1], 10) - 1) : 0;
+  }
+  // mediaIndexFromHref is the same position, or -1 when the link has none.
+  function mediaIndexFromHref(href) {
+    var m = /\/(?:photo|video)\/(\d+)(?:[/?#]|$)/.exec(String(href || ''));
+    return m ? Math.max(0, parseInt(m[1], 10) - 1) : -1;
+  }
+  // mediaStemOf is the media id in a pbs.twimg.com photo or video-thumb URL,
+  // to match an on-page thumbnail to the post's media list.
+  function mediaStemOf(url) {
+    var m = /pbs\.twimg\.com\/(?:media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/([^/?#]+)/.exec(String(url || ''));
+    return m ? m[1] : '';
+  }
+  // isFileVideoUrl: X streams timeline video through MSE, so the <video> src
+  // is a blob: URL that another <video> cannot play. Only an http(s) file
+  // (mp4, or HLS which WebKit plays) is usable in the viewer.
+  function isFileVideoUrl(url) {
+    return /^https?:\/\//i.test(String(url || ''));
   }
 
   // mediaUrlOf strips a pbs name= size so openViewer can ask for large.
@@ -378,6 +396,7 @@
     if (typeof module === 'object' && module.exports) {
       module.exports = {
         parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf, photoIndexFromHref: photoIndexFromHref, mediaUrlOf: mediaUrlOf,
+        mediaIndexFromHref: mediaIndexFromHref, mediaStemOf: mediaStemOf, isFileVideoUrl: isFileVideoUrl,
         snapHeights: snapHeights, snapPoints: snapPoints, nearestSnap: nearestSnap, shouldDismiss: shouldDismiss,
         rubberBand: rubberBand, dragOffset: dragOffset,
         stackPose: stackPose, poseTransform: poseTransform, normalizePlacement: normalizePlacement,
@@ -728,6 +747,8 @@ box-shadow:var(--lift)}\
 .xtv-light .stage{position:relative;z-index:1;flex:1;min-width:0;min-height:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
 .xtv-light .stage.zoomed{cursor:grab}\
 .xtv-light .stage.zoomed.dragging{cursor:grabbing}\
+.xtv-light .stage>video{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);background:#000}\
+.xtv-light .stage.is-video{cursor:default}\
 .xtv-light .stage>img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none}\
 .xtv-light .lb{position:absolute;z-index:5;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:rgba(22,24,28,.62);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,transform .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
 .xtv-light .lb:hover{background:rgba(39,44,48,.78);transform:scale(1.04)}\
@@ -1508,56 +1529,197 @@ box-shadow:var(--lift)}\
 
   // ---- photos zoom out of their thumbnail, over the levels ---------------------------
 
-  // From an X timeline/status article: collect photo URLs and open the soft
-  // glass viewer (not X's /photo left+right page). clicked is the photo node
-  // or an a[href*="/photo/"].
+  // Media cells of an X post, in page order. X puts each photo and each
+  // video of a post in its own [data-testid="tweetPhoto"] cell; a video's
+  // cell holds [data-testid="videoPlayer"] and a <video poster>. A video
+  // player outside any tweetPhoto cell counts as a cell of its own.
+  var MEDIA_CELL = '[data-testid="tweetPhoto"], [data-testid="videoPlayer"]';
+  function mediaCellsOf(art) {
+    var nodes = art.querySelectorAll(MEDIA_CELL);
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      // A quoted post can be an <article> inside this one. Its media is not
+      // this post's media.
+      if (n.closest('article') !== art) continue;
+      var up = n.parentElement && n.parentElement.closest(MEDIA_CELL);
+      if (up && art.contains(up)) continue;
+      out.push(n);
+    }
+    return out;
+  }
+  function cellIsVideo(cell) {
+    var V = 'video, [data-testid="videoPlayer"], [data-testid="videoComponent"]';
+    return !!(cell.matches(V) || cell.querySelector(V));
+  }
+  function bgImageOf(node) {
+    var st = (node && node.getAttribute && node.getAttribute('style')) || '';
+    var m = /background-image:\s*url\((['"]?)([^'")]+)\1\)/i.exec(st);
+    return m ? m[2] : '';
+  }
+  function usableImageUrl(url) {
+    var u = mediaUrlOf(url || '');
+    return u && !/^blob:/i.test(u) ? u : '';
+  }
+  // cellPoster is the still image of a cell: the photo, or a video's poster.
+  function cellPoster(cell) {
+    var v = cell.querySelector('video');
+    var u = v && usableImageUrl(v.getAttribute('poster') || v.poster || '');
+    if (u) return u;
+    var imgs = cell.querySelectorAll('img');
+    for (var i = 0; i < imgs.length; i++) {
+      u = usableImageUrl(imgs[i].currentSrc || imgs[i].getAttribute('src') || '');
+      if (u) return u;
+    }
+    u = usableImageUrl(bgImageOf(cell));
+    if (u) return u;
+    var bgs = cell.querySelectorAll('[style*="background-image"]');
+    for (i = 0; i < bgs.length; i++) {
+      u = usableImageUrl(bgImageOf(bgs[i]));
+      if (u) return u;
+    }
+    return '';
+  }
+  function cellVideoFile(cell) {
+    var v = cell.querySelector('video');
+    if (!v) return '';
+    var src = v.currentSrc || v.getAttribute('src') || '';
+    if (isFileVideoUrl(src)) return src;
+    var ss = v.querySelectorAll('source');
+    for (var i = 0; i < ss.length; i++) {
+      src = ss[i].getAttribute('src') || '';
+      if (isFileVideoUrl(src) && /\.mp4(\?|$)/i.test(src)) return src;
+    }
+    return '';
+  }
+
+  // videoFromReact reads a playable file off the video cell's React props.
+  // Timeline video elements use blob: MSE, but the props often still hold
+  // video_info.variants with an mp4.
+  function videoFromReact(cell) {
+    var node = cell;
+    var hops = 0;
+    while (node && hops < 6) {
+      var keys = Object.keys(node);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (k.indexOf('__reactProps$') !== 0 && k.indexOf('__reactFiber$') !== 0) continue;
+        var found = videoInObject(node[k], 0, []);
+        if (found) return found;
+      }
+      node = node.parentElement;
+      hops++;
+    }
+    return '';
+  }
+  function videoInObject(o, depth, seen) {
+    if (!o || typeof o !== 'object' || depth > 6) return '';
+    if (seen.indexOf(o) >= 0) return '';
+    seen.push(o);
+    if (o.video_info && o.video_info.variants) {
+      var u = bestVideo(o);
+      if (isFileVideoUrl(u)) return u;
+    }
+    var keys = Object.keys(o);
+    for (var i = 0; i < keys.length && i < 40; i++) {
+      var k = keys[i];
+      if (k === 'return' || k === 'child' || k === 'sibling' || k === 'stateNode' || k === 'alternate' || k === '_owner' || k === 'ref') continue;
+      var v = o[k];
+      if (v && typeof v === 'object') {
+        var found = videoInObject(v, depth + 1, seen);
+        if (found) return found;
+      }
+    }
+    return '';
+  }
+
+  // tweetIn finds a post by id in a parsed TweetDetail answer.
+  function tweetIn(d, id) {
+    if (!d) return null;
+    var all = [];
+    if (d.focal) all.push(d.focal);
+    (d.ancestors || []).forEach(function (t) { all.push(t); });
+    (d.threads || []).forEach(function (th) { th.forEach(function (t) { all.push(t); }); });
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].id === id) return all[i];
+      if (all[i].quoted && all[i].quoted.id === id) return all[i].quoted;
+    }
+    return null;
+  }
+  // videoForShot picks the playable URL of a video shot from the post's
+  // media list: by the poster / thumbnail id, else by its position when
+  // the DOM and the API list the same number of media.
+  function videoForShot(media, shot, index, sameCount) {
+    var stem = mediaStemOf(shot.url);
+    var i;
+    if (stem) {
+      for (i = 0; i < media.length; i++) {
+        if (media[i].video && mediaStemOf(media[i].url) === stem) return media[i].video;
+      }
+    }
+    if (sameCount && media[index] && media[index].video) return media[index].video;
+    return '';
+  }
+
+  // From an X timeline/status article: collect the post's media (photos and
+  // videos, in page order) and open the soft glass viewer on the one that
+  // was clicked (not X's /photo or /video page). clicked is the media cell
+  // or an a[href*="/photo/"] / a[href*="/video/"].
   function openPhotosFromArticle(art, clicked) {
     if (!art) return false;
     var id = articleStatus(art);
+    var cells = mediaCellsOf(art);
     var shots = [];
-    var thumb = null;
-    var at = 0;
-    var nodes = art.querySelectorAll('[data-testid="tweetPhoto"] img');
-    var i, n, url, href, link, si;
-    for (i = 0; i < nodes.length; i++) {
-      n = nodes[i];
-      url = mediaUrlOf(n.currentSrc || n.src || '');
-      if (!url || url.indexOf('blob:') === 0) continue;
-      shots.push({ url: url, from: id });
-    }
-    if (!shots.length) {
-      n = (clicked && clicked.tagName === 'IMG') ? clicked : (clicked && clicked.querySelector && clicked.querySelector('img'));
-      url = n && mediaUrlOf(n.currentSrc || n.src || '');
-      if (url && url.indexOf('blob:') !== 0) {
-        shots.push({ url: url, from: id });
-        thumb = n;
+    cells.forEach(function (cell) {
+      var video = cellIsVideo(cell);
+      var file = video ? cellVideoFile(cell) : '';
+      if (video && !file) {
+        try { file = videoFromReact(cell); } catch (e) { file = ''; }
       }
+      shots.push({ url: cellPoster(cell), from: id, video: file, isVideo: video });
+    });
+    if (!shots.length) {
+      var n = (clicked && clicked.tagName === 'IMG') ? clicked : (clicked && clicked.querySelector && clicked.querySelector('img'));
+      var one = n && usableImageUrl(n.currentSrc || n.src || '');
+      if (one) shots.push({ url: one, from: id, video: '', isVideo: false });
     }
     if (!shots.length) return false;
-    link = clicked && clicked.closest ? clicked.closest('a[href*="/photo/"]') : null;
-    href = (link && link.getAttribute('href')) || '';
-    if (!href && clicked && clicked.getAttribute) href = clicked.getAttribute('href') || '';
-    at = photoIndexFromHref(href);
-    if (at >= shots.length) at = 0;
-    if (clicked) {
-      thumb = (clicked.tagName === 'IMG' ? clicked : null) || (clicked.querySelector && clicked.querySelector('img')) || (nodes[at] || null);
-    } else {
-      thumb = nodes[at] || null;
-    }
-    if (!href && thumb) {
-      si = 0;
-      for (i = 0; i < nodes.length; i++) {
-        url = mediaUrlOf(nodes[i].currentSrc || nodes[i].src || '');
-        if (!url || url.indexOf('blob:') === 0) continue;
-        if (nodes[i] === thumb || (thumb.contains && (nodes[i].contains(thumb) || thumb.contains(nodes[i])))) {
-          at = si;
-          break;
-        }
-        si++;
+    // Which cell was clicked: by the DOM first, then by the /photo/N or
+    // /video/N link.
+    var at = -1;
+    var cell = clicked && clicked.closest ? clicked.closest(MEDIA_CELL) : null;
+    if (cell) {
+      for (var i = 0; i < cells.length; i++) {
+        // cells are the outermost media cells, so the clicked cell is one of
+        // them or sits inside one of them.
+        if (cells[i] === cell || cells[i].contains(cell)) { at = i; break; }
       }
     }
+    var link = clicked && clicked.closest ? clicked.closest('a[href*="/photo/"], a[href*="/video/"]') : null;
+    var href = (link && link.getAttribute('href')) || '';
+    if (!href && clicked && clicked.getAttribute) href = clicked.getAttribute('href') || '';
+    if (at < 0) at = mediaIndexFromHref(href);
+    if (at < 0 || at >= shots.length) at = 0;
+    var thumb = null;
+    var tc = cells[at] || cell;
+    if (tc) thumb = tc.querySelector('img') || tc.querySelector('video') || tc;
+    if (clicked && clicked.tagName === 'IMG') thumb = clicked;
     ensureStyle();
     openViewer(shots, at, thumb);
+    if (id && shots.some(function (sh) { return sh.isVideo && !sh.video; }) && (tpl || cache[id])) {
+      load(id).then(function (d) {
+        var t = tweetIn(d, id);
+        if (!t || !t.media || !t.media.length) return;
+        var same = t.media.length === shots.length;
+        shots.forEach(function (sh, k) {
+          if (!sh.isVideo || sh.video) return;
+          var v = videoForShot(t.media, sh, k, same);
+          if (v && isFileVideoUrl(v)) sh.video = v;
+          if (!sh.url && same && t.media[k] && t.media[k].url) sh.url = mediaUrlOf(t.media[k].url);
+        });
+        if (viewer && viewer.refresh) viewer.refresh();
+      }, function () {});
+    }
     return true;
   }
 
@@ -1598,6 +1760,7 @@ box-shadow:var(--lift)}\
     document.removeEventListener('touchmove', onLightTouchMove, { capture: true });
     unlockPageScroll();
     if (!v) return;
+    if (v.stopMedia) v.stopMedia();
     anim(v, [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT }).finished.then(function () { v.remove(); });
   }
 
@@ -1608,7 +1771,15 @@ box-shadow:var(--lift)}\
     var img = document.createElement('img');
     img.alt = W_.photo;
     stage.appendChild(img);
+    var vid = document.createElement('video');
+    vid.controls = true;
+    vid.playsInline = true;
+    vid.setAttribute('playsinline', '');
+    vid.preload = 'auto';
+    vid.style.display = 'none';
+    stage.appendChild(vid);
     box.appendChild(stage);
+    box.stopMedia = function () { try { vid.pause(); } catch (e) {} };
     box.appendChild(button('lb x', I('close'), W_.close, closeViewer));
     var ct = el('div', 'ct');
     var many = shots.length > 1;
@@ -1631,6 +1802,7 @@ box-shadow:var(--lift)}\
         tip.loading = 'lazy';
         tip.src = sized(shot.url, 'thumb');
         th.appendChild(tip);
+        if (shot.isVideo || shot.video) th.classList.add('vid');
         th.addEventListener('click', function (e) {
           e.stopPropagation();
           if (i === at) return;
@@ -1681,14 +1853,21 @@ box-shadow:var(--lift)}\
       applyZoom();
     }
 
+    function videoShown() { return stage.classList.contains('is-video'); }
+    box.addEventListener('wheel', function (e) {
+      if (stage.contains(e.target)) return;
+      e.preventDefault();
+    }, { passive: false });
     stage.addEventListener('wheel', function (e) {
       e.preventDefault();
       e.stopPropagation();
+      if (videoShown()) return;
       zoomAt(scale * (e.deltaY > 0 ? 0.9 : 1.12), e.clientX, e.clientY);
     }, { passive: false });
 
     var lastTap = 0;
     stage.addEventListener('dblclick', function (e) {
+      if (videoShown()) return;
       e.preventDefault();
       if (scale > 1.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY);
     });
@@ -1711,6 +1890,7 @@ box-shadow:var(--lift)}\
     }
     stage.addEventListener('pointerdown', function (e) {
       if (e.button != null && e.button !== 0) return;
+      if (videoShown()) return; // the video's own controls take the pointer
       stage.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, e);
       if (pointers.size === 2) {
@@ -1760,24 +1940,71 @@ box-shadow:var(--lift)}\
         if (i === at) thumbs[i].classList.add('on'); else thumbs[i].classList.remove('on');
       }
       var on = thumbs[at];
-      if (on && on.scrollIntoView) {
-        try {
-          on.scrollIntoView({
-            inline: 'center', block: 'nearest',
-            behavior: (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 'auto' : 'smooth'
-          });
-        } catch (err) { on.scrollIntoView(false); }
+      // Scroll only the rail. scrollIntoView() also scrolls ancestors, and
+      // with the page locked (body fixed) that could move the page under it.
+      if (on && rail.scrollTo) {
+        var left = on.offsetLeft - (rail.clientWidth - on.offsetWidth) / 2;
+        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        try { rail.scrollTo({ left: Math.max(0, left), behavior: reduce ? 'auto' : 'smooth' }); } catch (err) { rail.scrollLeft = Math.max(0, left); }
       }
     }
+    var shownIndex = -1;
+    function playVideo() {
+      var p = vid.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+    function showVideo(shot) {
+      img.style.display = 'none';
+      vid.style.display = '';
+      stage.classList.add('is-video');
+      vid.poster = shot.url ? sized(shot.url, 'large') : '';
+      if (shot.video) {
+        if (vid.getAttribute('src') !== shot.video) {
+          vid.src = shot.video;
+          playVideo();
+        }
+      } else if (vid.getAttribute('src')) {
+        // Another video was playing. Drop it so this poster is what shows.
+        try { vid.pause(); } catch (e) {}
+        vid.removeAttribute('src');
+        vid.load();
+      }
+    }
+    // refresh: the video URL of a shot arrived from TweetDetail after open.
+    box.refresh = function () {
+      var shot = shots[at];
+      if (shot && (shot.isVideo || shot.video) && shot.video && vid.getAttribute('src') !== shot.video) {
+        vid.src = shot.video;
+        playVideo();
+      }
+      if (shot && shot.url && (shot.isVideo || shot.video) && !vid.poster) vid.poster = sized(shot.url, 'large');
+      if (shot && shot.url && rail) {
+        for (var k = 0; k < thumbs.length; k++) {
+          var tip = thumbs[k].querySelector('img');
+          if (tip && !tip.getAttribute('src') && shots[k].url) tip.src = sized(shots[k].url, 'thumb');
+        }
+      }
+    };
     function showAt(i, dir) {
       at = ((i % shots.length) + shots.length) % shots.length;
-      var next = sized(shots[at].url, 'large');
+      var shot = shots[at];
+      var changed = at !== shownIndex;
+      shownIndex = at;
+      var next = sized(shot.url, 'large');
       resetZoom();
       if (!first) {
         var dx = (dir || 0) > 0 ? 24 : (dir || 0) < 0 ? -24 : 0;
         anim(img, [{ opacity: 0.3, transform: dx ? ('translateX(' + dx + 'px)') : 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE }).finished.then(function () { applyZoom(); });
       }
-      img.src = next;
+      if (shot.isVideo || shot.video) {
+        if (changed || vid.style.display === 'none') showVideo(shot);
+      } else {
+        try { vid.pause(); } catch (e) {}
+        vid.style.display = 'none';
+        img.style.display = '';
+        stage.classList.remove('is-video');
+        img.src = next;
+      }
       if (many) ct.textContent = (at + 1) + ' / ' + shots.length;
       goBtn.style.display = pageArticle(shots[at].from) ? '' : 'none';
       syncRail();
@@ -1792,18 +2019,19 @@ box-shadow:var(--lift)}\
     viewer = box;
     anim(box, [{ backgroundColor: 'rgba(6,8,12,0)' }, { backgroundColor: 'rgba(6,8,12,.42)' }], { duration: 280, easing: EASE });
     var from = onScreen(thumb);
+    var shownEl = vid.style.display !== 'none' ? vid : img;
     var zoomIn = function () {
-      var to = img.getBoundingClientRect();
+      var to = shownEl.getBoundingClientRect();
       if (!from || !to.width) {
-        anim(img, [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE });
+        anim(shownEl, [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE });
         return;
       }
       var sx = from.width / to.width, sy = from.height / to.height;
       var dx = from.left + from.width / 2 - (to.left + to.width / 2);
       var dy = from.top + from.height / 2 - (to.top + to.height / 2);
-      anim(img, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '20px' }], { duration: 320, easing: EASE });
+      anim(shownEl, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '20px' }], { duration: 320, easing: EASE });
     };
-    if (img.complete && img.naturalWidth) zoomIn(); else img.addEventListener('load', zoomIn, { once: true });
+    if (shownEl !== img || (img.complete && img.naturalWidth)) zoomIn(); else img.addEventListener('load', zoomIn, { once: true });
   }
 
   document.addEventListener('keydown', function (e) {
@@ -1834,11 +2062,14 @@ box-shadow:var(--lift)}\
     if (!id) return;
     // Photos: soft glass viewer from DOM URLs (no TweetDetail tpl needed).
     // meta/ctrl-click filtered above so X's /photo page still works.
-    var photoHit = e.target.closest('[data-testid="tweetPhoto"], a[href*="/photo/"]');
+    var photoHit = e.target.closest('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], a[href*="/photo/"], a[href*="/video/"]');
     if (photoHit) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!openPhotosFromArticle(art, photoHit)) {
+      // A quoted post can be a nested <article>. Open that post's media.
+      var scope = photoHit.closest('article') || art;
+      if (scope !== art && !art.contains(scope)) scope = art;
+      if (!openPhotosFromArticle(scope, photoHit)) {
         if (tpl || cache[id]) openSheet(id, art);
       }
       return;

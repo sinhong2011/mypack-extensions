@@ -2,7 +2,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseDetail, renderText, statusIdOf, photoIndexFromHref, mediaUrlOf, snapHeights, snapPoints, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, normalizePlacement, normalizeSnapPref, resolveDefaultSnap, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
+const { parseDetail, renderText, statusIdOf, photoIndexFromHref, mediaIndexFromHref, mediaStemOf, isFileVideoUrl, mediaUrlOf, snapHeights, snapPoints, nearestSnap, shouldDismiss, rubberBand, dragOffset, stackPose, poseTransform, normalizePlacement, normalizeSnapPref, resolveDefaultSnap, DISMISS_MIN_PX, DISMISS_RATIO } = require('./x-thread-view.user.js');
 
 let clock = Date.UTC(2026, 0, 1);
 function tweet(id, handle, text, extra) {
@@ -236,4 +236,25 @@ test('mediaUrlOf strips pbs name= size', () => {
   assert.equal(mediaUrlOf('https://pbs.twimg.com/media/ABC?format=jpg&name=small'), 'https://pbs.twimg.com/media/ABC?format=jpg');
   assert.equal(mediaUrlOf('https://pbs.twimg.com/media/ABC.jpg'), 'https://pbs.twimg.com/media/ABC.jpg');
   assert.equal(mediaUrlOf(''), '');
+});
+
+test('mediaIndexFromHref reads /photo/N and /video/N, or -1', () => {
+  assert.equal(mediaIndexFromHref('/user/status/1/photo/1'), 0);
+  assert.equal(mediaIndexFromHref('/user/status/1/video/2'), 1);
+  assert.equal(mediaIndexFromHref('https://x.com/a/status/9/video/2'), 1);
+  assert.equal(mediaIndexFromHref('/status/1'), -1);
+  assert.equal(photoIndexFromHref('/user/status/1/video/2'), 1);
+});
+
+test('mediaStemOf matches a video poster to the post media id', () => {
+  assert.equal(mediaStemOf('https://pbs.twimg.com/amplify_video_thumb/123/img/abc.jpg?name=small'), '123');
+  assert.equal(mediaStemOf('https://pbs.twimg.com/ext_tw_video_thumb/456/pu/img/x.jpg'), '456');
+  assert.equal(mediaStemOf('https://pbs.twimg.com/media/XYZ?format=jpg'), 'XYZ');
+  assert.equal(mediaStemOf('blob:https://x.com/1'), '');
+});
+
+test('isFileVideoUrl rejects blob streams', () => {
+  assert.equal(isFileVideoUrl('https://video.twimg.com/ext_tw_video/1/pu/vid/720x1280/a.mp4'), true);
+  assert.equal(isFileVideoUrl('blob:https://x.com/abc'), false);
+  assert.equal(isFileVideoUrl(''), false);
 });
