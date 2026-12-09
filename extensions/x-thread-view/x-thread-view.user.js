@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.14
+// @version      0.12.15
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -414,12 +414,14 @@
     post: '貼文', close: '關閉', open: '開啟貼文', showReplies: function (n) { return '顯示 ' + n + ' 則回覆'; },
     replies: function (n) { return n + ' 則回覆'; }, more: '顯示更多回覆', none: '還沒有回覆', end: '已顯示所有回覆',
     replyingTo: '回覆給', failed: '無法載入這篇貼文。', openInstead: '改為開啟貼文', views: '次查看',
-    goTo: '前往回覆', repliesHead: '回覆', photo: '相片', reply: '回覆', showRepliesOf: function (n) { return n + ' 則回覆，按此查看'; }
+    goTo: '前往回覆', repliesHead: '回覆', photo: '相片', reply: '回覆', showRepliesOf: function (n) { return n + ' 則回覆，按此查看'; },
+    showParent: '顯示上文', hideParent: '收起上文',
   } : {
     post: 'Post', close: 'Close', open: 'Open post', showReplies: function (n) { return 'Show ' + n + (n === 1 ? ' reply' : ' replies'); },
     replies: function (n) { return n + (n === 1 ? ' reply' : ' replies'); }, more: 'Show more replies', none: 'No replies yet', end: 'That’s all the replies',
     replyingTo: 'Replying to', failed: 'This post could not be loaded.', openInstead: 'Open the post instead', views: 'Views',
-    goTo: 'Go to reply', repliesHead: 'Replies', photo: 'Photo', reply: 'Reply', showRepliesOf: function (n) { return n + (n === 1 ? ' reply' : ' replies') + ': show'; }
+    goTo: 'Go to reply', repliesHead: 'Replies', photo: 'Photo', reply: 'Reply', showRepliesOf: function (n) { return n + (n === 1 ? ' reply' : ' replies') + ': show'; },
+    showParent: 'Show earlier post', hideParent: 'Hide earlier post',
   };
 
   // ---- capture X's own TweetDetail calls ------------------------------------
@@ -683,6 +685,8 @@ box-shadow:var(--lift)}\
 .xtv-skel .l{display:flex;flex-direction:column;gap:8px;flex:1;padding-top:4px}\
 @keyframes xtv-shim{0%{background-position:100% 0}100%{background-position:0 0}}\
 .xtv-row{display:flex;gap:12px;padding:12px 12px 0;margin:0 8px;border-radius:18px;cursor:pointer;transition:background .2s}\
+.xtv-fold-btn{appearance:none;border:0;background:transparent;color:var(--accent);font:inherit;font-size:14px;padding:10px 16px 2px;cursor:pointer;text-align:left}\
+.xtv-fold.folded>.xtv-row{display:none}\
 .xtv-row:hover{background:var(--hover)}\
 .xtv-rail{display:flex;flex-direction:column;align-items:center;flex:none;width:40px}\
 .xtv-rail .up{width:2px;height:8px;margin:-12px 0 4px;background:var(--thread)}\
@@ -1442,6 +1446,19 @@ box-shadow:var(--lift)}\
     sheet.addEventListener('pointercancel', onUp);
   }
 
+  function foldParent(row) {
+    var wrap = el('div', 'xtv-fold folded');
+    var btn = button('xtv-fold-btn', esc(W_.showParent), '', function () {
+      var folded = wrap.classList.toggle('folded');
+      btn.setAttribute('aria-expanded', folded ? 'false' : 'true');
+      btn.textContent = folded ? W_.showParent : W_.hideParent;
+    });
+    btn.setAttribute('aria-expanded', 'false');
+    wrap.appendChild(btn);
+    wrap.appendChild(row);
+    return wrap;
+  }
+
   // fill loads a panel: the post it answers, the post, "Replies", the
   // replies (each with its own 💬 N), and the end mark.
   function fill(s, scroll) {
@@ -1458,7 +1475,12 @@ box-shadow:var(--lift)}\
       s.name = d.focal.name || '@' + d.focal.handle;
       crumb();
       var parent = d.ancestors[d.ancestors.length - 1];
-      if (parent) scroll.appendChild(rowEl(parent, ctx, false, true, false));
+      if (parent) {
+        var prow = rowEl(parent, ctx, false, true, false);
+        // A reply drawer should open on that reply, not on the post above it.
+        // Keep the earlier post folded until the reader asks for it.
+        scroll.appendChild(foldParent(prow));
+      }
       scroll.appendChild(focalEl(d.focal, ctx));
       var head = el('div', 'xtv-div', esc(W_.repliesHead));
       if (d.focal.replies) head.appendChild(el('span', 'n', esc(num(d.focal.replies))));
