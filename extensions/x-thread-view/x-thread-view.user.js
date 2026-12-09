@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.20
+// @version      0.12.21
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -933,14 +933,16 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 .xtv-light.xtv-clean .lb,.xtv-light.xtv-clean .tl,.xtv-light.xtv-clean .go,.xtv-light.xtv-clean .rail,.xtv-light.xtv-clean .vbar{opacity:0;pointer-events:none}\
 .xtv-light .rail{position:absolute;z-index:4;left:50%;bottom:max(14px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:inline-flex;width:max-content;max-width:calc(100vw - 140px);gap:8px;align-items:center;padding:4px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;scrollbar-width:none}\
 .xtv-light .rail::-webkit-scrollbar{display:none}\
-.xtv-light .vbar{position:absolute;z-index:6;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;width:min(560px,calc(100% - 24px));padding:6px 12px 6px 6px;border-radius:999px;background:rgba(22,24,28,.66);color:#fff;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28);font:600 12px -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;touch-action:none}\
+.xtv-light .vbar{position:absolute;z-index:6;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:calc(100% - 28px);padding:8px 16px;border-radius:999px;background:rgba(24,28,32,.58);color:#fff;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28);font:600 12px -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;touch-action:none}\
 .xtv-light .vbar[hidden]{display:none}\
 .xtv-light .vbar button{appearance:none;border:0;background:transparent;color:#fff;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none;padding:0}\
+.xtv-light .vbar .vplay{border:1.5px solid rgba(255,255,255,.9);width:36px;height:36px}\
 .xtv-light .vbar button:hover{background:rgba(255,255,255,.14)}\
 .xtv-light .vbar button svg{width:20px;height:20px;display:block}\
 .xtv-light .vbar .vt{flex:none;min-width:34px;text-align:center;opacity:.92}\
-.xtv-light .vbar input[type=range]{appearance:none;-webkit-appearance:none;height:4px;border-radius:999px;background:linear-gradient(to right,#fff var(--p,0%),rgba(255,255,255,.3) var(--p,0%));outline:none;cursor:pointer;margin:0;flex:1;min-width:40px}\
-.xtv-light .vbar input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 4px rgba(0,0,0,.4)}\
+.xtv-light .vbar input[type=range]{appearance:none;-webkit-appearance:none;height:3px;border-radius:999px;background:linear-gradient(to right,rgba(255,255,255,.92) var(--p,0%),rgba(255,255,255,.28) var(--p,0%));outline:none;cursor:pointer;margin:0;flex:1;min-width:40px}\
+.xtv-light .vbar input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:11px;height:11px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 4px rgba(0,0,0,.35);opacity:0}\
+.xtv-light .vbar .vseek:hover::-webkit-slider-thumb,.xtv-light .vbar .vseek:active::-webkit-slider-thumb{opacity:1}\
 .xtv-light .vbar .vgroup{display:flex;align-items:center;gap:2px;flex:none}\
 .xtv-light .vbar .vvol{flex:none;width:0!important;opacity:0;pointer-events:none;transition:width .2s ease,opacity .18s ease}\
 @media (hover:hover){.xtv-light .vbar .vgroup:hover .vvol,.xtv-light .vbar .vgroup:focus-within .vvol{width:76px!important;opacity:1;pointer-events:auto}}\
@@ -2238,7 +2240,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     };
     var vbar = el('div', 'vbar');
     vbar.hidden = true;
-    var playBtn = button('', VI.play, W_.play, function () {
+    var playBtn = button('vplay', VI.play, W_.play, function () {
       if (vid.paused || vid.ended) { var p = vid.play(); if (p && p.catch) p.catch(function () {}); }
       else vid.pause();
     });
@@ -2260,7 +2262,9 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     var vgroup = el('div', 'vgroup');
     vgroup.appendChild(muteBtn);
     vgroup.appendChild(vol);
-    [playBtn, curT, seek, durT, vgroup].forEach(function (n) { vbar.appendChild(n); });
+    // Reference player: play, volume icon, elapsed, scrubber, remaining.
+    // The volume slider stays collapsed until the speaker is hovered.
+    [playBtn, vgroup, curT, seek, durT].forEach(function (n) { vbar.appendChild(n); });
     box.appendChild(vbar);
     function fmtTime(x) {
       if (!isFinite(x) || x < 0) x = 0;
@@ -2281,7 +2285,8 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
         seek.style.setProperty('--p', (pct / 10) + '%');
       }
       curT.textContent = fmtTime(c);
-      durT.textContent = fmtTime(d);
+      var left = (isFinite(d) ? d : 0) - (isFinite(c) ? c : 0);
+      durT.textContent = '-' + fmtTime(left);
       var muted = vid.muted || vid.volume === 0;
       muteBtn.innerHTML = muted ? VI.muted : VI.vol;
       muteBtn.title = muted ? W_.unmute : W_.mute;
@@ -2297,6 +2302,8 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       seek.style.setProperty('--p', (pct * 100) + '%');
       if (d > 0 && isFinite(d)) { try { vid.currentTime = pct * d; } catch (e) {} }
       curT.textContent = fmtTime(vid.currentTime);
+      var left = (isFinite(d) ? d : 0) - (isFinite(vid.currentTime) ? vid.currentTime : 0);
+      durT.textContent = '-' + fmtTime(left);
     });
     function endSeek() { seeking = false; syncVbar(); }
     seek.addEventListener('change', endSeek);
@@ -2330,7 +2337,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       }
       vbar.style.bottom = Math.max(8, b) + 'px';
       var visW = Math.min(picRight, sr.right) - Math.max(picLeft, sr.left);
-      var w = Math.min(560, Math.max(220, visW - 24));
+      var w = Math.max(240, visW - 28);
       vbar.style.width = w + 'px';
       var centre = (Math.max(picLeft, sr.left) + Math.min(picRight, sr.right)) / 2 - br.left;
       vbar.style.left = centre + 'px';
