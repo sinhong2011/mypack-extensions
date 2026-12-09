@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.22
+// @version      0.12.23
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -927,6 +927,9 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 .xtv-light .go{position:absolute;z-index:5;top:18px;right:66px;bottom:auto;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
 .xtv-light .go:hover{background:rgba(39,44,48,.78)}\
 .xtv-light.has-rail{padding-bottom:76px}\
+.xtv-light.xtv-vbelow{padding-bottom:116px}\
+.xtv-light.xtv-vbelow.has-rail{padding-bottom:140px}\
+.xtv-light.xtv-clean.xtv-vbelow,.xtv-light.xtv-clean.xtv-vbelow.has-rail{padding-bottom:16px}\
 .xtv-light.xtv-clean{padding:16px}\
 .xtv-light.xtv-clean.has-rail{padding-bottom:16px}\
 .xtv-light .lb,.xtv-light .tl,.xtv-light .go,.xtv-light .rail,.xtv-light .vbar{transition:opacity .18s ease}\
@@ -2317,17 +2320,20 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       var media = (stage.classList.contains('video-ready') && vid.style.display !== 'none' && vid.clientHeight) ? vid : img;
       var br = box.getBoundingClientRect();
       var sr = stage.getBoundingClientRect();
-      var cx = sr.left + sr.width / 2 + tx, cy = sr.top + sr.height / 2 + ty;
-      // The picture is centred in the stage (grid place-items: center).
-      var baseBottom = sr.top + sr.height / 2 + media.clientHeight / 2;
-      var picBottom = cy + (baseBottom - (sr.top + sr.height / 2)) * scale;
-      var picLeft = cx - media.clientWidth * scale / 2, picRight = cx + media.clientWidth * scale / 2;
-      var visBottom = Math.min(picBottom, sr.bottom);
-      var b = br.bottom - visBottom + 12;
-      if (rail) {
-        var railTop = rail.getBoundingClientRect().top;
-        b = Math.max(b, br.bottom - railTop + 10);
-      }
+      // Unscaled layout box. Zoom and pan must not move the control bar,
+      // and the bar sits in the gap under the picture, not on top of it.
+      var picBottom = sr.top + sr.height / 2 + media.clientHeight / 2;
+      var picLeft = sr.left + sr.width / 2 - media.clientWidth / 2;
+      var picRight = sr.left + sr.width / 2 + media.clientWidth / 2;
+      var gapTop = picBottom + 8;
+      var gapBottom = br.bottom - 10;
+      if (rail) gapBottom = Math.min(gapBottom, rail.getBoundingClientRect().top - 10);
+      var barH = vbar.offsetHeight || 46;
+      var avail = gapBottom - gapTop;
+      var barTop;
+      if (avail >= barH) barTop = gapTop + (avail - barH) / 2;
+      else barTop = gapBottom - barH;
+      var b = br.bottom - (barTop + barH);
       vbar.style.bottom = Math.max(8, b) + 'px';
       var visW = Math.min(picRight, sr.right) - Math.max(picLeft, sr.left);
       var w = Math.min(560, Math.max(220, visW - 24));
@@ -2607,6 +2613,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       goBtn.style.display = pageArticle(shots[at].from) ? '' : 'none';
       syncRail();
       vbar.hidden = !(shot.isVideo || shot.video);
+      box.classList.toggle('xtv-vbelow', !vbar.hidden);
       syncVbar();
       placeVbar();
     }
