@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.30
+// @version      0.12.31
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -2828,6 +2828,147 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
         }
       }
     };
+    var slideToken = 0;
+    var slideGhost = null;
+    function visibleStageMedia() {
+      if (adopted && adopted.node && adopted.node.isConnected) return adopted.node;
+      if (stage.classList.contains('video-ready') && vid && vid.style.display !== 'none') return vid;
+      return img;
+    }
+    function snapshotStageMedia() {
+      var src = visibleStageMedia();
+      if (!src) return null;
+      var r = src.getBoundingClientRect();
+      var sr = stage.getBoundingClientRect();
+      if (!r.width || !r.height) return null;
+      var ghost = document.createElement('canvas');
+      ghost.className = 'xtv-slide-ghost';
+      ghost.width = Math.max(1, Math.round(r.width * (window.devicePixelRatio || 1)));
+      ghost.height = Math.max(1, Math.round(r.height * (window.devicePixelRatio || 1)));
+      var painted = false;
+      try {
+        var ctx = ghost.getContext('2d');
+        if (src.tagName === 'CANVAS') ctx.drawImage(src, 0, 0, ghost.width, ghost.height);
+        else if (src.tagName === 'VIDEO' || src.tagName === 'IMG') ctx.drawImage(src, 0, 0, ghost.width, ghost.height);
+        else {
+          var inner = src.querySelector && (src.querySelector('video') || src.querySelector('img'));
+          if (inner) ctx.drawImage(inner, 0, 0, ghost.width, ghost.height);
+        }
+        painted = true;
+        if (src.tagName !== 'CANVAS' && src.tagName !== 'VIDEO' && src.tagName !== 'IMG') {
+          var paintedInner = src.querySelector && (src.querySelector('video') || src.querySelector('img'));
+          if (!paintedInner) painted = false;
+        }
+      } catch (err) { painted = false; }
+      if (!painted) {
+        // Cross-origin frame: fall back to a clone of an <img> poster if we have one.
+        if (src.tagName === 'IMG') {
+          ghost = src.cloneNode(false);
+          ghost.className = 'xtv-slide-ghost';
+        } else if (img && img.getAttribute('src')) {
+          ghost = img.cloneNode(false);
+          ghost.className = 'xtv-slide-ghost';
+        } else return null;
+      }
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.style.position = 'absolute';
+      ghost.style.left = (r.left - sr.left) + 'px';
+      ghost.style.top = (r.top - sr.top) + 'px';
+      ghost.style.width = r.width + 'px';
+      ghost.style.height = r.height + 'px';
+      ghost.style.margin = '0';
+      ghost.style.maxWidth = 'none';
+      ghost.style.maxHeight = 'none';
+      ghost.style.objectFit = 'contain';
+      ghost.style.borderRadius = '20px';
+      ghost.style.overflow = 'hidden';
+      ghost.style.pointerEvents = 'none';
+      ghost.style.zIndex = '3';
+      stage.appendChild(ghost);
+      if (slideGhost && slideGhost !== ghost && slideGhost.parentNode) slideGhost.parentNode.removeChild(slideGhost);
+      slideGhost = ghost;
+      return ghost;
+    }
+    function incomingStageMedia() {
+      return visibleStageMedia();
+    }
+    function stopMediaAnimations(node) {
+      if (!node || !node.getAnimations) return;
+      var list = node.getAnimations();
+      for (var i = 0; i < list.length; i++) {
+        try { list[i].cancel(); } catch (err) {}
+      }
+    }
+    function slideStageMedia(ghost, dir) {
+      var token = ++slideToken;
+      var incoming = incomingStageMedia();
+      stopMediaAnimations(incoming);
+      stopMediaAnimations(ghost);
+      if (!ghost || !incoming || !dir) {
+        if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+        if (slideGhost === ghost) slideGhost = null;
+        if (incoming) incoming.style.visibility = '';
+        return;
+      }
+      var sign = dir > 0 ? 1 : -1;
+      var ease = 'cubic-bezier(.22,.61,.36,1)';
+      var dur = 480;
+      stopMediaAnimations(stage);
+      stage.style.clipPath = '';
+      incoming.style.visibility = 'hidden';
+      function stageClipFor(box, sr) {
+        var insetL = Math.max(0, box.left - sr.left);
+        var insetR = Math.max(0, sr.right - box.right);
+        return 'inset(0px ' + insetR + 'px 0px ' + insetL + 'px round 20px)';
+      }
+      var run = function () {
+        if (token !== slideToken) return;
+
+        incoming.style.visibility = '';
+        // Carousel track: the two pictures stay side by side with a small
+        // gap and move together. The stage window starts as the outgoing
+        // picture and ends as the incoming picture, so a picture that has
+        // left is clipped away instead of sitting in the side margin, and a
+        // wider next picture is not peeking in at the start.
+        var sr = stage.getBoundingClientRect();
+        var gr = ghost.getBoundingClientRect();
+        var ir = incoming.getBoundingClientRect();
+        var gap = 24;
+        var span = sign > 0 ? (gr.right + gap) - ir.left : (ir.right + gap) - gr.left;
+        span = Math.ceil(span);
+        if (span < 48) span = 48;
+        var clipAnim = anim(stage, [
+          { clipPath: stageClipFor(gr, sr) },
+          { clipPath: stageClipFor(ir, sr) }
+        ], { duration: dur, easing: ease, fill: 'forwards' });
+        var outAnim = anim(ghost, [
+          { transform: 'translate3d(0,0,0)' },
+          { transform: 'translate3d(' + (-sign * span) + 'px,0,0)' }
+        ], { duration: dur, easing: ease, fill: 'forwards' });
+        var inAnim = anim(incoming, [
+          { transform: 'translate3d(' + (sign * span) + 'px,0,0)' },
+          { transform: 'translate3d(0,0,0)' }
+        ], { duration: dur, easing: ease });
+        Promise.all([clipAnim.finished, outAnim.finished, inAnim.finished]).then(function () {
+          if (ghost && ghost.parentNode) ghost.parentNode.removeChild(ghost);
+          if (slideGhost === ghost) slideGhost = null;
+          if (token === slideToken) {
+            stopMediaAnimations(stage);
+            stage.style.clipPath = '';
+            applyZoom();
+          }
+        });
+      };
+      var ready = Promise.resolve();
+      if (incoming.tagName === 'IMG') {
+        if (incoming.decode) ready = incoming.decode().catch(function () {});
+        else if (!incoming.complete) ready = new Promise(function (res) {
+          incoming.addEventListener('load', res, { once: true });
+          incoming.addEventListener('error', res, { once: true });
+        });
+      }
+      ready.then(run);
+    }
     function showAt(i, dir) {
       at = ((i % shots.length) + shots.length) % shots.length;
       var shot = shots[at];
@@ -2835,9 +2976,19 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       shownIndex = at;
       var next = sized(shot.url, 'large');
       resetZoom(false);
-      if (!first) {
-        var dx = (dir || 0) > 0 ? 24 : (dir || 0) < 0 ? -24 : 0;
-        anim(img, [{ opacity: 0.3, transform: dx ? ('translateX(' + dx + 'px)') : 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE }).finished.then(function () { applyZoom(); });
+      var slideDir = (dir || 0) > 0 ? 1 : (dir || 0) < 0 ? -1 : 0;
+      var slideOut = null;
+      if (!first && slideDir && changed) {
+        // Settle an in-flight slide before copying the picture, otherwise the
+        // snapshot is taken from a half-moved frame.
+        stopMediaAnimations(stage);
+        stopMediaAnimations(img);
+        stopMediaAnimations(vid);
+        if (adopted && adopted.node) stopMediaAnimations(adopted.node);
+        stage.style.clipPath = '';
+        if (slideGhost && slideGhost.parentNode) slideGhost.parentNode.removeChild(slideGhost);
+        slideGhost = null;
+        slideOut = snapshotStageMedia();
       }
       if (shot.isVideo || shot.video) {
         if (changed || vid.style.display === 'none') showVideo(shot);
@@ -2852,6 +3003,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
         stage.classList.remove('video-ready');
         img.src = next;
       }
+      if (slideOut) slideStageMedia(slideOut, slideDir);
       if (many) ct.textContent = (at + 1) + ' / ' + shots.length;
       goBtn.style.display = pageArticle(shots[at].from) ? '' : 'none';
       syncRail();
