@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.23
+// @version      0.12.24
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -933,6 +933,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 .xtv-light.xtv-clean{padding:16px}\
 .xtv-light.xtv-clean.has-rail{padding-bottom:16px}\
 .xtv-light .lb,.xtv-light .tl,.xtv-light .go,.xtv-light .rail,.xtv-light .vbar{transition:opacity .18s ease}\
+.xtv-light.xtv-closing .lb,.xtv-light.xtv-closing .tl,.xtv-light.xtv-closing .ct,.xtv-light.xtv-closing .go,.xtv-light.xtv-closing .rail,.xtv-light.xtv-closing .vbar,.xtv-light.xtv-closing .zoom{opacity:0;pointer-events:none}\
 .xtv-light.xtv-clean .lb,.xtv-light.xtv-clean .tl,.xtv-light.xtv-clean .go,.xtv-light.xtv-clean .rail,.xtv-light.xtv-clean .vbar{opacity:0;pointer-events:none}\
 .xtv-light .rail{position:absolute;z-index:4;left:50%;bottom:max(14px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:inline-flex;width:max-content;max-width:calc(100vw - 140px);gap:8px;align-items:center;padding:4px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;scrollbar-width:none}\
 .xtv-light .rail::-webkit-scrollbar{display:none}\
@@ -2352,15 +2353,25 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       zoomLabel.textContent = Math.round(scale * 100) + '%';
       placeVbar();
     }
-    function resetZoom() {
-      scale = 1; tx = 0; ty = 0;
+    var zoomAnimTimer = 0;
+    function armZoomTransition() {
       var tr = 'transform .28s cubic-bezier(.32,.72,0,1)';
-      img.style.transition = tr; vid.style.transition = tr;
+      img.style.transition = tr;
+      vid.style.transition = tr;
+      if (zoomAnimTimer) clearTimeout(zoomAnimTimer);
+      zoomAnimTimer = setTimeout(function () {
+        img.style.transition = '';
+        vid.style.transition = '';
+        zoomAnimTimer = 0;
+      }, 320);
+    }
+    function resetZoom(animate) {
+      scale = 1; tx = 0; ty = 0;
+      if (animate !== false) armZoomTransition();
       applyZoom();
-      setTimeout(function () { img.style.transition = ''; vid.style.transition = ''; }, 300);
     }
     function stepZoom(k) {
-      zoomAt(scale * k);
+      zoomAt(scale * k, null, null, true);
     }
     function clampPan() {
       if (scale <= 1) { tx = 0; ty = 0; return; }
@@ -2371,7 +2382,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       tx = Math.max(-maxX, Math.min(maxX, tx));
       ty = Math.max(-maxY, Math.min(maxY, ty));
     }
-    function zoomAt(next, cx, cy) {
+    function zoomAt(next, cx, cy, animate) {
       var rect = stage.getBoundingClientRect();
       var px = (cx != null ? cx : rect.left + rect.width / 2) - rect.left - rect.width / 2;
       var py = (cy != null ? cy : rect.top + rect.height / 2) - rect.top - rect.height / 2;
@@ -2382,6 +2393,12 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       tx = px - (px - tx) * k;
       ty = py - (py - ty) * k;
       clampPan();
+      if (animate) armZoomTransition();
+      else {
+        if (zoomAnimTimer) { clearTimeout(zoomAnimTimer); zoomAnimTimer = 0; }
+        img.style.transition = 'none';
+        vid.style.transition = 'none';
+      }
       applyZoom();
     }
 
@@ -2415,7 +2432,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     stage.addEventListener('dblclick', function (e) {
       e.preventDefault();
       cancelCleanToggle();
-      if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY);
+      if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY, true);
     });
     stage.addEventListener('touchend', function (e) {
       if (e.changedTouches.length !== 1 || e.touches.length) return;
@@ -2424,7 +2441,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
         e.preventDefault();
         cancelCleanToggle();
         var t = e.changedTouches[0];
-        if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, t.clientX, t.clientY);
+        if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, t.clientX, t.clientY, true);
         lastTap = 0;
       } else lastTap = now;
     });
@@ -2592,7 +2609,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       var changed = at !== shownIndex;
       shownIndex = at;
       var next = sized(shot.url, 'large');
-      resetZoom();
+      resetZoom(false);
       if (!first) {
         var dx = (dir || 0) > 0 ? 24 : (dir || 0) < 0 ? -24 : 0;
         anim(img, [{ opacity: 0.3, transform: dx ? ('translateX(' + dx + 'px)') : 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE }).finished.then(function () { applyZoom(); });
@@ -2643,10 +2660,12 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       // as a solid black sheet.
       box.classList.remove('xtv-shade-on');
       box.classList.add('xtv-closing');
-      var chrome = box.querySelectorAll('.lb, .ct, .go, .rail, .vbar, .zoom');
-      for (var c = 0; c < chrome.length; c++) {
-        jobs.push(anim(chrome[c], [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT }).finished);
-      }
+      // Fade the controls with the closing class. A Web Animations fade
+      // without fill:forwards snaps back to opacity 1 when it ends, and the
+      // CSS opacity transition then plays that snap, so the controls flash
+      // and stay on the page until the lightbox is removed.
+      var chrome = box.querySelectorAll('.lb, .tl, .ct, .go, .rail, .vbar, .zoom');
+      for (var c = 0; c < chrome.length; c++) chrome[c].style.opacity = '0';
       var startTf = getComputedStyle(visual).transform;
       if (!startTf || startTf === 'none') startTf = 'none';
       var pieces = [img, vid];
