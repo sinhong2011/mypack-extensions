@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.15
+// @version      0.12.18
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -105,7 +105,9 @@
       media: media,
       replyTo: L.in_reply_to_status_id_str || (r.reply_to_results && r.reply_to_results.rest_id) || '',
       replyToHandle: L.in_reply_to_screen_name || (rtu && rtu.core && rtu.core.screen_name) || (rtu && rtu.legacy && rtu.legacy.screen_name) || '',
-      quoted: null
+      quoted: null,
+      lang: L.lang || D.lang || '',
+      tr: storedTranslation(r)
     };
     if ((depth || 0) < 1 && quoted && quoted.result) t.quoted = normTweet(quoted.result, 1);
     return t;
@@ -392,6 +394,135 @@
     return !!fallback;
   }
 
+  // ---- X's post translation ---------------------------------------------------
+
+  // storedTranslation: X (2026) can send its Grok translation of a post
+  // inside TweetDetail, as grok_translated_post_with_availability:
+  // { is_available, data: { translation, source_language,
+  // localized_source_language, entities } }. Null when there is none.
+  function storedTranslation(r) {
+    var g = r && r.grok_translated_post_with_availability;
+    var d = g && g.is_available !== false && g.data;
+    if (!d || typeof d.translation !== 'string' || !d.translation.trim()) return null;
+    return { text: d.translation, source: d.source_language || '', sourceName: d.localized_source_language || '', entities: d.entities || null };
+  }
+
+  // langKey folds a language tag to the language X compares: "en-GB" is
+  // "en"; Chinese keeps its script ("zh-HK"/"zh-TW" are zh-Hant, "zh-CN" is
+  // zh-Hans); "und", "zxx" and "qme" (media only) are no language.
+  function langKey(code) {
+    var l = String(code || '').toLowerCase().replace(/_/g, '-');
+    if (!l || /^(und|zxx|qme|qam|art|mis)$/.test(l)) return '';
+    if (/^zh\b/.test(l)) {
+      if (/-(hant|tw|hk|mo)\b/.test(l)) return 'zh-hant';
+      if (/-(hans|cn|sg|my)\b/.test(l)) return 'zh-hans';
+      return 'zh';
+    }
+    if (l === 'in') return 'id';
+    if (l === 'iw') return 'he';
+    return l.split('-')[0];
+  }
+
+  // translationOffered: show X's "Show translation" when X already sent a
+  // translation, or when the post's language differs from the page's.
+  // A bare "zh" does not say Simplified or Traditional, so it counts as
+  // the same language as either.
+  function translationOffered(t, uiLang) {
+    if (!t || !t.id) return false;
+    if (t.tr) return true;
+    var post = langKey(t.lang), ui = langKey(uiLang);
+    if (!post || !ui) return false;
+    if (post === ui) return false;
+    if ((post === 'zh' && ui.indexOf('zh') === 0) || (ui === 'zh' && post.indexOf('zh') === 0)) return false;
+    return !!(t.text || '').trim();
+  }
+
+  // parseGrokTranslation reads the answer of X's Grok translation call
+  // (POST /2/grok/translation.json): lines of JSON, each { result: {
+  // content_type: "POST", text, entities } } or { error }. The text parts
+  // join in order.
+  function parseGrokTranslation(raw) {
+    var text = '', entities = null, error = '';
+    String(raw || '').split('\n').forEach(function (line) {
+      line = line.trim();
+      if (!line) return;
+      var o;
+      try { o = JSON.parse(line); } catch (e) { return; }
+      if (!o || typeof o !== 'object') return;
+      if (o.error) { error = (o.error && o.error.message) || 'error'; return; }
+      var res = o.result && typeof o.result === 'object' ? o.result : o;
+      if (res.content_type && res.content_type !== 'POST') return;
+      if (typeof res.text === 'string') text += res.text;
+      else if (typeof res.translated_text === 'string') text += res.translated_text;
+      if (res.entities && typeof res.entities === 'object') entities = mergeTrEntities(entities, res.entities);
+      if (typeof res.localized_source_language === 'string' && res.localized_source_language) entities = entities || {};
+    });
+    return { text: text.trim(), entities: entities, error: text.trim() ? '' : error };
+  }
+  function mergeTrEntities(a, b) {
+    if (!a) return b;
+    var out = {};
+    ['hashtags', 'symbols', 'urls', 'user_mentions'].forEach(function (k) {
+      out[k] = [].concat(a[k] || [], b[k] || []);
+    });
+    return out;
+  }
+
+  // renderTranslation: the translated text as safe HTML, its links,
+  // @mentions and #hashtags clickable where X gives their places
+  // (code-point indices), else by the same patterns as renderText.
+  function renderTranslation(text, entities) {
+    text = unent(String(text || ''));
+    var cps = Array.from(text);
+    var spans = [];
+    function add(list, make) {
+      (list || []).forEach(function (x) {
+        var ix = x && x.indices;
+        if (!ix || ix.length !== 2 || !(ix[1] > ix[0]) || ix[0] < 0 || ix[1] > cps.length) return;
+        var html = make(cps.slice(ix[0], ix[1]).join(''), x);
+        if (html) spans.push({ a: ix[0], b: ix[1], html: html });
+      });
+    }
+    if (entities) {
+      add(entities.urls, function (shown, x) {
+        var href = x.expanded_url || x.url || '';
+        if (!/^https?:\/\//i.test(href)) return '';
+        return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(x.display_url || shown) + '</a>';
+      });
+      add(entities.user_mentions, function (shown, x) {
+        var h = x.screen_name || shown.replace(/^@/, '');
+        return '<a href="/' + esc(h) + '">' + esc(shown) + '</a>';
+      });
+      add(entities.hashtags, function (shown) {
+        return '<a href="/hashtag/' + encodeURIComponent(shown.replace(/^#/, '')) + '">' + esc(shown) + '</a>';
+      });
+    }
+    spans.sort(function (p, q) { return p.a - q.a; });
+    var html = '', at = 0;
+    spans.forEach(function (sp) {
+      if (sp.a < at) return;
+      html += plainLinks(cps.slice(at, sp.a).join(''));
+      html += sp.html;
+      at = sp.b;
+    });
+    html += plainLinks(cps.slice(at).join(''));
+    return html.trim().replace(/\n/g, '<br>');
+  }
+  function plainLinks(text) {
+    var html = '';
+    var re = /(https?:\/\/[^\s<>"']+)|(^|[^\w])@(\w{1,15})|(^|[^\w&])#([\p{L}\p{N}_]+)/gu;
+    var last = 0, m;
+    while ((m = re.exec(text))) {
+      html += esc(text.slice(last, m.index));
+      if (m[1]) html += '<a href="' + esc(m[1]) + '" target="_blank" rel="noopener">' + esc(m[1]) + '</a>';
+      else if (m[3]) html += esc(m[2]) + '<a href="/' + esc(m[3]) + '">@' + esc(m[3]) + '</a>';
+      else html += esc(m[4]) + '<a href="/hashtag/' + encodeURIComponent(m[5]) + '">#' + esc(m[5]) + '</a>';
+      last = re.lastIndex;
+    }
+    html += esc(text.slice(last));
+    return html;
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module === 'object' && module.exports) {
       module.exports = {
@@ -402,6 +533,8 @@
         stackPose: stackPose, poseTransform: poseTransform, normalizePlacement: normalizePlacement,
         normalizeSnapPref: normalizeSnapPref, resolveDefaultSnap: resolveDefaultSnap,
         DRAWER_FULL_INSET_REM: DRAWER_FULL_INSET_REM, DISMISS_MIN_PX: DISMISS_MIN_PX, DISMISS_RATIO: DISMISS_RATIO
+        , storedTranslation: storedTranslation, langKey: langKey, translationOffered: translationOffered,
+        parseGrokTranslation: parseGrokTranslation, renderTranslation: renderTranslation
       };
     }
     return;
@@ -416,12 +549,24 @@
     replyingTo: '回覆給', failed: '無法載入這篇貼文。', openInstead: '改為開啟貼文', views: '次查看',
     goTo: '前往回覆', repliesHead: '回覆', photo: '相片', reply: '回覆', showRepliesOf: function (n) { return n + ' 則回覆，按此查看'; },
     showParent: '顯示上文', hideParent: '收起上文',
+    showAd: '顯示廣告', hideAd: '收起廣告',
+    closeAll: '關閉全部',
+    showTranslation: '顯示翻譯', showOriginal: '顯示原文', translating: '正在翻譯',
+    translatedFrom: function (l) { return '翻譯自' + l; }, translated: '已翻譯', translationFailed: '無法取得翻譯',
+    play: '播放', pause: '暫停', seek: '播放進度', mute: '靜音', unmute: '取消靜音', volume: '音量',
+    zoomIn: '放大', zoomOut: '縮小', zoomReset: '重設縮放',
   } : {
     post: 'Post', close: 'Close', open: 'Open post', showReplies: function (n) { return 'Show ' + n + (n === 1 ? ' reply' : ' replies'); },
     replies: function (n) { return n + (n === 1 ? ' reply' : ' replies'); }, more: 'Show more replies', none: 'No replies yet', end: 'That’s all the replies',
     replyingTo: 'Replying to', failed: 'This post could not be loaded.', openInstead: 'Open the post instead', views: 'Views',
     goTo: 'Go to reply', repliesHead: 'Replies', photo: 'Photo', reply: 'Reply', showRepliesOf: function (n) { return n + (n === 1 ? ' reply' : ' replies') + ': show'; },
     showParent: 'Show earlier post', hideParent: 'Hide earlier post',
+    showAd: 'Show ad', hideAd: 'Hide ad',
+    closeAll: 'Close all',
+    showTranslation: 'Show translation', showOriginal: 'Show original', translating: 'Translating',
+    translatedFrom: function (l) { return 'Translated from ' + l; }, translated: 'Translated', translationFailed: 'Unable to fetch translation',
+    play: 'Play', pause: 'Pause', seek: 'Seek', mute: 'Mute', unmute: 'Unmute', volume: 'Volume',
+    zoomIn: 'Zoom in', zoomOut: 'Zoom out', zoomReset: 'Reset zoom',
   };
 
   // ---- capture X's own TweetDetail calls ------------------------------------
@@ -673,6 +818,7 @@ box-shadow:var(--lift)}\
 .xtv-ttl h2{margin:0;font-size:20px;line-height:24px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .xtv-crumb{color:var(--sub);font-size:13px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .xtv-ib{appearance:none;border:0;background:transparent;color:var(--fg);width:34px;height:34px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none;transition:background .2s}\
+.xtv-close-all[hidden]{display:none}\
 .xtv-ib:hover{background:var(--btnhover)}\
 .xtv-ib svg{width:20px;height:20px}\
 .xtv-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:env(safe-area-inset-bottom,0px)}\
@@ -701,6 +847,12 @@ box-shadow:var(--lift)}\
 .xtv-badge svg{display:block;width:18px;height:18px}\
 .xtv-nr{display:inline-flex;gap:2px;align-items:center;min-width:0;max-width:100%}\
 .xtv-text{margin-top:2px;white-space:normal;overflow-wrap:anywhere}\
+.xtv-tr{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-top:6px;font-size:14px;line-height:20px;color:var(--sub)}\
+.xtv-tr-src{display:inline-flex;align-items:center;gap:4px}\
+.xtv-tr-src svg{width:16px;height:16px;display:block}\
+.xtv-tr-btn{appearance:none;border:0;background:transparent;padding:0;color:var(--accent);font:inherit;cursor:pointer}\
+.xtv-tr-btn:hover{text-decoration:underline}\
+.xtv-tr-btn[disabled]{color:var(--sub);cursor:default;text-decoration:none}\
 .xtv-media{display:grid;gap:2px;margin-top:12px;border-radius:16px;overflow:hidden;border:1px solid var(--line)}\
 .xtv-media.n2,.xtv-media.n3,.xtv-media.n4{grid-template-columns:1fr 1fr}\
 .xtv-media img,.xtv-media video{width:100%;max-height:510px;object-fit:cover;display:block;background:var(--line)}\
@@ -746,13 +898,21 @@ box-shadow:var(--lift)}\
 @keyframes xtv-rot{to{transform:rotate(360deg)}}\
 @keyframes xtv-flash{0%,30%{background:rgba(29,155,240,.18)}100%{background:transparent}}\
 .xtv-flash{animation:xtv-flash 1.6s ease-out}\
-.xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);display:flex;align-items:center;justify-content:center;padding:72px 72px 96px;touch-action:none;overscroll-behavior:none}\
+.xtv-light{position:fixed;inset:0;z-index:2147483010;background:transparent;display:flex;align-items:center;justify-content:center;padding:56px 56px 56px;touch-action:none;overscroll-behavior:none}\
+.xtv-light::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);opacity:0;transition:opacity 350ms linear(0, 0.042 5%, 0.141 10%, 0.267 15%, 0.399 20%, 0.526 25%, 0.639 30%, 0.735 35%, 0.813 40%, 0.875 45%, 0.922 50%, 0.957 55%, 0.981 60%, 0.997 65%, 1.007 70%, 1.012 75%, 1.015 80%, 1.015 85%, 1.014 90%, 1.012 95%, 1)}\
+.xtv-light.xtv-shade-on::before{opacity:1}\
+.xtv-light.xtv-closing::before{opacity:0;transition-duration:233ms;transition-timing-function:linear(0, 0.041 5%, 0.133 10%, 0.246 15%, 0.363 20%, 0.472 25%, 0.570 30%, 0.654 35%, 0.725 40%, 0.784 45%, 0.832 50%, 0.871 55%, 0.902 60%, 0.927 65%, 0.946 70%, 0.962 75%, 0.974 80%, 0.983 85%, 0.990 90%, 0.996 95%, 1)}\
+@media (prefers-reduced-motion:reduce){.xtv-light::before{transition:none}}\
+.xtv-ad-toggle{display:none;appearance:none;border:0;background:transparent;color:rgb(113,118,123);font:inherit;font-size:15px;line-height:20px;padding:12px 16px;cursor:pointer;text-align:left;width:100%}\
+article.xtv-ad>.xtv-ad-toggle{display:block}\
+article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 @keyframes xtv-fade{from{opacity:0}to{opacity:1}}\
 .xtv-light .stage{position:relative;z-index:1;flex:1;min-width:0;min-height:0;width:100%;height:100%;display:grid;place-items:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
 .xtv-light .stage.zoomed{cursor:grab}\
 .xtv-light .stage.zoomed.dragging{cursor:grabbing}\
-.xtv-light .stage>video{grid-area:1/1;max-width:100%;max-height:100%;object-fit:contain;border-radius:20px;background:#000;opacity:0;pointer-events:none;transition:opacity .18s ease}\
-.xtv-light .stage.is-video{cursor:default}\
+.xtv-light .stage>video{transform-origin:center center;will-change:transform;grid-area:1/1;max-width:100%;max-height:100%;object-fit:contain;border-radius:20px;background:#000;opacity:0;pointer-events:none;transition:opacity .18s ease}\
+.xtv-light .stage.is-video{cursor:zoom-in}\
+.xtv-light .stage.is-video.zoomed{cursor:grab}\
 .xtv-light .stage.video-ready>video{opacity:1;pointer-events:auto}\
 .xtv-light .stage>img{grid-area:1/1;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none;position:relative;z-index:1;transition:opacity .18s ease}\
 .xtv-light .stage.video-ready>img{opacity:0}\
@@ -762,12 +922,32 @@ box-shadow:var(--lift)}\
 .xtv-light .x{top:18px;right:18px;left:auto}\
 .xtv-light .p{left:18px;top:50%;margin-top:-20px}\
 .xtv-light .nx{right:18px;top:50%;margin-top:-20px}\
-.xtv-light .ct{position:absolute;z-index:5;top:22px;left:18px;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
+.xtv-light .tl{position:absolute;z-index:6;top:16px;left:16px;display:flex;align-items:center;gap:8px}\
+.xtv-light .ct{position:relative;z-index:5;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
 .xtv-light .go{position:absolute;z-index:5;top:18px;right:66px;bottom:auto;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
 .xtv-light .go:hover{background:rgba(39,44,48,.78)}\
-.xtv-light.has-rail{padding-bottom:88px}\
+.xtv-light.has-rail{padding-bottom:76px}\
 .xtv-light .rail{position:absolute;z-index:4;left:50%;bottom:max(14px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:inline-flex;width:max-content;max-width:calc(100vw - 140px);gap:8px;align-items:center;padding:4px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;scrollbar-width:none}\
 .xtv-light .rail::-webkit-scrollbar{display:none}\
+.xtv-light .vbar{position:absolute;z-index:6;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;width:min(560px,calc(100% - 24px));padding:6px 12px 6px 6px;border-radius:999px;background:rgba(22,24,28,.66);color:#fff;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28);font:600 12px -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;touch-action:none}\
+.xtv-light .vbar[hidden]{display:none}\
+.xtv-light .vbar button{appearance:none;border:0;background:transparent;color:#fff;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none;padding:0}\
+.xtv-light .vbar button:hover{background:rgba(255,255,255,.14)}\
+.xtv-light .vbar button svg{width:20px;height:20px;display:block}\
+.xtv-light .vbar .vt{flex:none;min-width:34px;text-align:center;opacity:.92}\
+.xtv-light .vbar input[type=range]{appearance:none;-webkit-appearance:none;height:4px;border-radius:999px;background:linear-gradient(to right,#fff var(--p,0%),rgba(255,255,255,.3) var(--p,0%));outline:none;cursor:pointer;margin:0;flex:1;min-width:40px}\
+.xtv-light .vbar input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 4px rgba(0,0,0,.4)}\
+.xtv-light .vbar .vgroup{display:flex;align-items:center;gap:2px;flex:none}\
+.xtv-light .vbar .vvol{flex:none;width:0!important;opacity:0;pointer-events:none;transition:width .2s ease,opacity .18s ease}\
+@media (hover:hover){.xtv-light .vbar .vgroup:hover .vvol,.xtv-light .vbar .vgroup:focus-within .vvol{width:76px!important;opacity:1;pointer-events:auto}}\
+@media (hover:none){.xtv-light .vbar .vvol{width:64px!important;opacity:1;pointer-events:auto}}\
+.xtv-light .vbar .vtime-d{opacity:.7}\
+.xtv-light .zoom{position:relative;z-index:6;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
+.xtv-light .zoom button{appearance:none;border:0;background:transparent;color:#fff;min-width:34px;height:34px;border-radius:999px;display:grid;place-items:center;cursor:pointer;padding:0 6px;font:600 13px -apple-system,BlinkMacSystemFont,sans-serif}\
+.xtv-light .zoom button:hover{background:rgba(255,255,255,.14)}\
+.xtv-light .zoom button svg{width:20px;height:20px;display:block}\
+.xtv-light .zoom .zl{min-width:46px;font-variant-numeric:tabular-nums}\
+@media (max-width:520px){.xtv-light .vbar .vvol{display:none}.xtv-light .vbar{gap:6px;padding-right:8px}}\
 .xtv-light .th{appearance:none;border:0;padding:0;flex:none;width:48px;height:48px;border-radius:10px;overflow:hidden;cursor:pointer;background:transparent;box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:.55;transform:none;outline:1.5px solid transparent;outline-offset:1px;transition:opacity .22s ease,outline-color .22s ease,box-shadow .22s ease}\
 .xtv-light .th img{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.04);display:block;pointer-events:none;border-radius:inherit}\
 .xtv-light .th:hover{opacity:.82}\
@@ -860,6 +1040,8 @@ box-shadow:var(--lift)}\
   // Motion: one easing, X's speed; none when the system asks for less.
   var RM = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
   var EASE = 'cubic-bezier(.2,.8,.2,1)', EASE_OUT = 'cubic-bezier(.4,0,.2,1)';
+  // Zen/Glance closing curve: 1 - (1 - t)^6.
+  var GLANCE_OUT = 'linear(0, 0.265 5%, 0.469 10%, 0.623 15%, 0.738 20%, 0.822 25%, 0.882 30%, 0.925 35%, 0.953 40%, 0.972 45%, 0.984 50%, 0.992 55%, 0.996 60%, 0.998 65%, 0.999 70%, 1)';
   function anim(node, frames, opts) {
     if (RM || !node.animate) return { finished: Promise.resolve() };
     var a = node.animate(frames, opts);
@@ -1050,6 +1232,120 @@ box-shadow:var(--lift)}\
     return f.childNodes.length ? f : null;
   }
 
+  // translationEl: X's own post translation, under the post text, as X
+  // puts its Grok translation control. The control says "Show translation"
+  // (顯示翻譯); a click shows X's translation in place of the text, with
+  // "Translated from <language>" (翻譯自…) and "Show original" (顯示原文).
+  // The translation is the one X sent in TweetDetail, else X's Grok
+  // translation call for this post. It is kept on the post, so a redraw
+  // of the drawer keeps it.
+  var GROK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12.7 3.2c-4.9 0-7.6 3.4-7.6 7.1 0 2.6 1.3 4.6 3.3 5.6L6.2 20l3.6-2.6c.9.3 1.9.4 2.9.4 4.9 0 7.6-3.4 7.6-7.1 0-4.2-2.8-7.5-7.6-7.5zm3.9 6.2-4.8 5.3-2.5-2.6-2.6 2.6 4.8-5.3 2.5 2.6z"/></svg>';
+  function uiLang() {
+    return document.documentElement.lang || navigator.language || '';
+  }
+  function translationEl(t, textEl) {
+    if (!translationOffered(t, uiLang())) return null;
+    var bar = el('div', 'xtv-tr');
+    var src = el('span', 'xtv-tr-src');
+    var btn = button('xtv-tr-btn', '', '', function () { toggleTranslation(t, textEl, bar); });
+    bar.appendChild(src);
+    bar.appendChild(btn);
+    paintTranslation(t, textEl, bar);
+    return bar;
+  }
+  function paintTranslation(t, textEl, bar) {
+    var st = t.trState || (t.trState = { show: false, loading: false, failed: false });
+    var src = bar.querySelector('.xtv-tr-src');
+    var btn = bar.querySelector('.xtv-tr-btn');
+    var name = (t.tr && t.tr.sourceName) || st.sourceName || '';
+    btn.disabled = !!st.loading;
+    if (st.loading) {
+      src.innerHTML = GROK_SVG;
+      src.hidden = false;
+      btn.textContent = W_.translating;
+      return;
+    }
+    if (st.show && t.tr) {
+      src.innerHTML = GROK_SVG + '<span>' + esc(name ? W_.translatedFrom(name) : W_.translated) + '</span>';
+      src.hidden = false;
+      btn.textContent = W_.showOriginal;
+      if (textEl.getAttribute('data-xtv-tr') !== '1') {
+        if (!textEl.hasAttribute('data-xtv-orig')) textEl.setAttribute('data-xtv-orig', textEl.innerHTML);
+        textEl.innerHTML = renderTranslation(t.tr.text, t.tr.entities);
+        textEl.setAttribute('data-xtv-tr', '1');
+      }
+      return;
+    }
+    if (textEl.getAttribute('data-xtv-tr') === '1') {
+      textEl.innerHTML = textEl.getAttribute('data-xtv-orig') || renderText(t);
+      textEl.removeAttribute('data-xtv-tr');
+    }
+    src.innerHTML = GROK_SVG;
+    src.hidden = false;
+    btn.textContent = st.failed ? W_.translationFailed + ' · ' + W_.showTranslation : W_.showTranslation;
+  }
+  function toggleTranslation(t, textEl, bar) {
+    var st = t.trState || (t.trState = { show: false, loading: false, failed: false });
+    if (st.loading) return;
+    if (st.show) { st.show = false; paintTranslation(t, textEl, bar); return; }
+    if (t.tr) { st.show = true; st.failed = false; paintTranslation(t, textEl, bar); return; }
+    st.loading = true; st.failed = false;
+    paintTranslation(t, textEl, bar);
+    fetchGrokTranslation(t.id).then(function (res) {
+      st.loading = false;
+      if (!res.text) { st.failed = true; paintTranslation(t, textEl, bar); return; }
+      t.tr = { text: res.text, source: '', sourceName: '', entities: res.entities };
+      st.show = true;
+      paintTranslation(t, textEl, bar);
+    }, function () {
+      st.loading = false; st.failed = true;
+      paintTranslation(t, textEl, bar);
+    });
+  }
+
+  // fetchGrokTranslation asks X's own Grok translation for a post, the call
+  // X's "Show translation" makes: POST api.x.com/2/grok/translation.json
+  // { content_type: "POST", id, dst_lang }, with the page's sign-in and the
+  // headers of the page's own TweetDetail request.
+  var trPending = {};
+  function dstLang() {
+    var l = String(uiLang() || 'en').replace(/_/g, '-');
+    var k = langKey(l);
+    if (k === 'zh-hant') return 'zh-TW';
+    if (k === 'zh-hans') return 'zh-CN';
+    return l || 'en';
+  }
+  function fetchGrokTranslation(id) {
+    var dst = dstLang();
+    var key = id + ':' + dst;
+    if (trPending[key]) return trPending[key];
+    var h = Object.assign({}, (tpl && tpl.headers) || {});
+    delete h['x-client-transaction-id'];
+    h['content-type'] = 'application/json';
+    var csrf = cookie('ct0');
+    if (csrf) h['x-csrf-token'] = csrf;
+    var body = JSON.stringify({ content_type: 'POST', id: String(id), dst_lang: dst });
+    function ask(url) {
+      return origFetch.call(Win, url, { method: 'POST', credentials: 'include', headers: h, body: body }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      });
+    }
+    // X's web app calls api.x.com; if that is refused, try the same path on x.com.
+    var p = ask('https://api.x.com/2/grok/translation.json').catch(function () {
+      return ask(location.origin + '/i/api/2/grok/translation.json');
+    }).then(function (raw) {
+      var res = parseGrokTranslation(raw);
+      delete trPending[key];
+      return res;
+    }, function (e) {
+      delete trPending[key];
+      throw e;
+    });
+    trPending[key] = p;
+    return p;
+  }
+
   function quoteEl(q, ctx) {
     var box = el('div', 'xtv-quote');
     var head = el('div', 'xtv-who');
@@ -1083,7 +1379,10 @@ box-shadow:var(--lift)}\
     row.appendChild(rail);
     var main = el('div', 'xtv-main');
     main.appendChild(whoEl(t, false));
-    main.appendChild(el('div', 'xtv-text', renderText(t)));
+    var textEl = el('div', 'xtv-text', renderText(t));
+    main.appendChild(textEl);
+    var tr = translationEl(t, textEl);
+    if (tr) main.appendChild(tr);
     var m = mediaEl(t, ctx);
     if (m) main.appendChild(m);
     if (t.quoted) main.appendChild(quoteEl(t.quoted, ctx));
@@ -1113,7 +1412,10 @@ box-shadow:var(--lift)}\
     if (rp) { rp.style.margin = '0'; head.appendChild(rp); }
     box.appendChild(head);
     if (t.replyToHandle) box.appendChild(el('div', 'xtv-reply-to', esc(W_.replyingTo) + ' <a href="/' + esc(t.replyToHandle) + '">@' + esc(t.replyToHandle) + '</a>'));
-    box.appendChild(el('div', 'xtv-text', renderText(t)));
+    var textEl = el('div', 'xtv-text', renderText(t));
+    box.appendChild(textEl);
+    var tr = translationEl(t, textEl);
+    if (tr) box.appendChild(tr);
     var m = mediaEl(t, ctx);
     if (m) box.appendChild(m);
     if (t.quoted) box.appendChild(quoteEl(t.quoted, ctx));
@@ -1141,6 +1443,18 @@ box-shadow:var(--lift)}\
     var names = sheets.map(function (x) { return x.name; }).filter(Boolean);
     c.textContent = names.length > 1 ? names.join(' › ') : '';
     c.style.display = names.length > 1 ? '' : 'none';
+    syncCloseAll();
+  }
+
+  // One click closes every nested comment drawer. The button sits on the
+  // right of the top bar, before the open-post icon, and only while more
+  // than one drawer is open. The back arrow still closes one level.
+  function syncCloseAll() {
+    var many = sheets.length > 1;
+    for (var i = 0; i < sheets.length; i++) {
+      var b = sheets[i].el.querySelector('.xtv-close-all');
+      if (b) b.hidden = !many;
+    }
   }
 
   function skeleton() {
@@ -1201,6 +1515,10 @@ box-shadow:var(--lift)}\
     var ttl = el('div', 'xtv-ttl', '<h2>' + esc(W_.post) + '</h2>');
     ttl.appendChild(el('div', 'xtv-crumb'));
     bar.appendChild(ttl);
+    var closeAllBtn = button('xtv-ib xtv-close-all', I('close'), W_.closeAll, function () { closeAll(); });
+    closeAllBtn.setAttribute('aria-label', W_.closeAll);
+    closeAllBtn.hidden = true;
+    bar.appendChild(closeAllBtn);
     var open = el('a', 'xtv-ib', ICON.open);
     open.href = '/i/status/' + id;
     open.title = W_.open;
@@ -1558,7 +1876,7 @@ box-shadow:var(--lift)}\
   }
   // closeAll fades every level out at once, then runs then.
   function closeAll(then) {
-    if (viewer) { viewer.remove(); viewer = null; }
+    if (viewer) { viewer.remove(); viewer = null; document.removeEventListener('touchmove', onLightTouchMove, { capture: true }); unlockPageScroll(); }
     if (!layer) { if (then) then(); return; }
     var l = layer;
     layer = null;
@@ -1769,29 +2087,31 @@ box-shadow:var(--lift)}\
   }
 
   var lightScrollY = 0, lightScrollLocked = false;
+  // Do not restyle html/body. position:fixed on body shifts the page behind
+  // the viewer. Block the scroll gestures instead, and snap back if the
+  // page still moves (scrollbar drag).
+  function onLightWheelBlock(e) {
+    if (!lightScrollLocked) return;
+    if (viewer && viewer.contains(e.target)) return;
+    if (e.cancelable) e.preventDefault();
+  }
+  function onLightScrollSnap() {
+    if (!lightScrollLocked) return;
+    var y = window.scrollY || window.pageYOffset || 0;
+    if (y !== lightScrollY) window.scrollTo(0, lightScrollY);
+  }
   function lockPageScroll() {
     if (lightScrollLocked) return;
     lightScrollLocked = true;
     lightScrollY = window.scrollY || window.pageYOffset || 0;
-    document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
-    document.body.style.position = 'fixed';
-    document.body.style.top = '-' + lightScrollY + 'px';
-    document.body.style.left = '0';
-    document.body.style.right = '0';
-    document.body.style.width = '100%';
+    document.addEventListener('wheel', onLightWheelBlock, { capture: true, passive: false });
+    window.addEventListener('scroll', onLightScrollSnap, { capture: true });
   }
   function unlockPageScroll() {
     if (!lightScrollLocked) return;
     lightScrollLocked = false;
-    document.documentElement.style.overflow = '';
-    document.body.style.overflow = '';
-    document.body.style.position = '';
-    document.body.style.top = '';
-    document.body.style.left = '';
-    document.body.style.right = '';
-    document.body.style.width = '';
-    window.scrollTo(0, lightScrollY);
+    document.removeEventListener('wheel', onLightWheelBlock, { capture: true });
+    window.removeEventListener('scroll', onLightScrollSnap, { capture: true });
   }
   function onLightTouchMove(e) {
     if (!viewer) return;
@@ -1808,6 +2128,7 @@ box-shadow:var(--lift)}\
     // the poster. Put the poster back before pausing, or the close is a black screen.
     if (v.restorePoster) v.restorePoster();
     if (v.stopMedia) v.stopMedia();
+    if (v.cleanup) v.cleanup();
     v.style.pointerEvents = 'none';
     var finish = function () {
       unlockPageScroll();
@@ -1828,7 +2149,10 @@ box-shadow:var(--lift)}\
     img.alt = W_.photo;
     stage.appendChild(img);
     var vid = document.createElement('video');
+    // No native controls: Safari draws them on an empty box before the
+    // first frame, and its bar can be missing. Our own bar (.vbar) below.
     vid.controls = false;
+    vid.removeAttribute('controls');
     vid.playsInline = true;
     vid.setAttribute('playsinline', '');
     vid.preload = 'auto';
@@ -1847,12 +2171,14 @@ box-shadow:var(--lift)}\
       img.style.display = '';
     };
     box.appendChild(button('lb x', I('close'), W_.close, closeViewer));
+    var topLeft = el('div', 'tl');
+    box.appendChild(topLeft);
     var ct = el('div', 'ct');
     var many = shots.length > 1;
     var rail = null, thumbs = [];
     if (many) {
       box.classList.add('has-rail');
-      box.appendChild(ct);
+      topLeft.appendChild(ct);
       box.appendChild(button('lb p', ICON.prev, '', function () { go(-1); }));
       box.appendChild(button('lb nx', ICON.next, '', function () { go(1); }));
       rail = el('div', 'rail');
@@ -1886,21 +2212,151 @@ box-shadow:var(--lift)}\
     });
     box.appendChild(goBtn);
 
+    // Zoom controls: visible - / % / + for photos and videos.
+    var ZI = {
+      in: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M11 8v6M8 11h6"/></svg>',
+      out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 11h6"/></svg>'
+    };
+    var zoomBar = el('div', 'zoom');
+    var zoomOutBtn = button('', ZI.out, W_.zoomOut, function () { stepZoom(1 / 1.4); });
+    var zoomLabel = button('zl', '100%', W_.zoomReset, function () { resetZoom(); });
+    var zoomInBtn = button('', ZI.in, W_.zoomIn, function () { stepZoom(1.4); });
+    [zoomOutBtn, zoomLabel, zoomInBtn].forEach(function (b) { b.setAttribute('aria-label', b.title); zoomBar.appendChild(b); });
+    topLeft.appendChild(zoomBar);
+
+    // Video control bar: play/pause, scrubber, time, mute, volume. Always
+    // there for a video, so playback never depends on native controls.
+    var VI = {
+      play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
+      pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>',
+      vol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>',
+      muted: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>'
+    };
+    var vbar = el('div', 'vbar');
+    vbar.hidden = true;
+    var playBtn = button('', VI.play, W_.play, function () {
+      if (vid.paused || vid.ended) { var p = vid.play(); if (p && p.catch) p.catch(function () {}); }
+      else vid.pause();
+    });
+    var curT = el('span', 'vt', '0:00');
+    var seek = document.createElement('input');
+    seek.type = 'range'; seek.min = '0'; seek.max = '1000'; seek.step = '1'; seek.value = '0';
+    seek.className = 'vseek';
+    seek.setAttribute('aria-label', W_.seek);
+    var durT = el('span', 'vt vtime-d', '0:00');
+    var muteBtn = button('', VI.vol, W_.mute, function () {
+      vid.muted = !vid.muted;
+      if (!vid.muted && vid.volume === 0) vid.volume = 1;
+      syncVbar();
+    });
+    var vol = document.createElement('input');
+    vol.type = 'range'; vol.min = '0'; vol.max = '1'; vol.step = '0.02'; vol.value = '1';
+    vol.className = 'vvol';
+    vol.setAttribute('aria-label', W_.volume);
+    var vgroup = el('div', 'vgroup');
+    vgroup.appendChild(muteBtn);
+    vgroup.appendChild(vol);
+    [playBtn, curT, seek, durT, vgroup].forEach(function (n) { vbar.appendChild(n); });
+    box.appendChild(vbar);
+    function fmtTime(x) {
+      if (!isFinite(x) || x < 0) x = 0;
+      x = Math.floor(x);
+      var h = Math.floor(x / 3600), m = Math.floor((x % 3600) / 60), s = x % 60;
+      return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s;
+    }
+    var seeking = false;
+    function syncVbar() {
+      var playing = !vid.paused && !vid.ended;
+      playBtn.innerHTML = playing ? VI.pause : VI.play;
+      playBtn.title = playing ? W_.pause : W_.play;
+      playBtn.setAttribute('aria-label', playBtn.title);
+      var d = vid.duration, c = vid.currentTime;
+      if (!seeking) {
+        var pct = d > 0 && isFinite(d) ? Math.min(1000, Math.round(c / d * 1000)) : 0;
+        seek.value = String(pct);
+        seek.style.setProperty('--p', (pct / 10) + '%');
+      }
+      curT.textContent = fmtTime(c);
+      durT.textContent = fmtTime(d);
+      var muted = vid.muted || vid.volume === 0;
+      muteBtn.innerHTML = muted ? VI.muted : VI.vol;
+      muteBtn.title = muted ? W_.unmute : W_.mute;
+      muteBtn.setAttribute('aria-label', muteBtn.title);
+      var v = muted ? 0 : vid.volume;
+      vol.value = String(v);
+      vol.style.setProperty('--p', (v * 100) + '%');
+    }
+    seek.addEventListener('input', function () {
+      seeking = true;
+      var d = vid.duration;
+      var pct = +seek.value / 1000;
+      seek.style.setProperty('--p', (pct * 100) + '%');
+      if (d > 0 && isFinite(d)) { try { vid.currentTime = pct * d; } catch (e) {} }
+      curT.textContent = fmtTime(vid.currentTime);
+    });
+    function endSeek() { seeking = false; syncVbar(); }
+    seek.addEventListener('change', endSeek);
+    seek.addEventListener('pointerup', endSeek);
+    vol.addEventListener('input', function () {
+      vid.volume = Math.max(0, Math.min(1, +vol.value));
+      vid.muted = vid.volume === 0;
+      syncVbar();
+    });
+    ['play', 'pause', 'ended', 'timeupdate', 'durationchange', 'loadedmetadata', 'volumechange'].forEach(function (ev) {
+      vid.addEventListener(ev, syncVbar);
+    });
+    // Put the bar at the bottom of the picture, inside it. Zoom and pan
+    // move the picture, so use its unscaled box: the bar stays put and is
+    // never scaled. It stays above the thumbnail rail.
+    function placeVbar() {
+      if (vbar.hidden) return;
+      var media = (stage.classList.contains('video-ready') && vid.style.display !== 'none' && vid.clientHeight) ? vid : img;
+      var br = box.getBoundingClientRect();
+      var sr = stage.getBoundingClientRect();
+      var cx = sr.left + sr.width / 2 + tx, cy = sr.top + sr.height / 2 + ty;
+      // The picture is centred in the stage (grid place-items: center).
+      var baseBottom = sr.top + sr.height / 2 + media.clientHeight / 2;
+      var picBottom = cy + (baseBottom - (sr.top + sr.height / 2)) * scale;
+      var picLeft = cx - media.clientWidth * scale / 2, picRight = cx + media.clientWidth * scale / 2;
+      var visBottom = Math.min(picBottom, sr.bottom);
+      var b = br.bottom - visBottom + 12;
+      if (rail) {
+        var railTop = rail.getBoundingClientRect().top;
+        b = Math.max(b, br.bottom - railTop + 10);
+      }
+      vbar.style.bottom = Math.max(8, b) + 'px';
+      var visW = Math.min(picRight, sr.right) - Math.max(picLeft, sr.left);
+      var w = Math.min(560, Math.max(220, visW - 24));
+      vbar.style.width = w + 'px';
+      var centre = (Math.max(picLeft, sr.left) + Math.min(picRight, sr.right)) / 2 - br.left;
+      vbar.style.left = centre + 'px';
+    }
+
     var scale = 1, tx = 0, ty = 0, minScale = 1, maxScale = 4;
+    function zoomTargets() { return [img, vid]; }
     function applyZoom() {
-      img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+      var tf = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+      img.style.transform = tf;
+      vid.style.transform = tf;
       if (scale > 1.01) stage.classList.add('zoomed'); else stage.classList.remove('zoomed');
+      zoomLabel.textContent = Math.round(scale * 100) + '%';
+      placeVbar();
     }
     function resetZoom() {
       scale = 1; tx = 0; ty = 0;
-      img.style.transition = 'transform .28s cubic-bezier(.32,.72,0,1)';
+      var tr = 'transform .28s cubic-bezier(.32,.72,0,1)';
+      img.style.transition = tr; vid.style.transition = tr;
       applyZoom();
-      setTimeout(function () { img.style.transition = ''; }, 300);
+      setTimeout(function () { img.style.transition = ''; vid.style.transition = ''; }, 300);
+    }
+    function stepZoom(k) {
+      zoomAt(scale * k);
     }
     function clampPan() {
       if (scale <= 1) { tx = 0; ty = 0; return; }
       var sw = stage.clientWidth, sh = stage.clientHeight;
-      var iw = img.clientWidth * scale, ih = img.clientHeight * scale;
+      var media = (stage.classList.contains('is-video') && vid.clientWidth) ? vid : img;
+      var iw = media.clientWidth * scale, ih = media.clientHeight * scale;
       var maxX = Math.max(0, (iw - sw) / 2), maxY = Math.max(0, (ih - sh) / 2);
       tx = Math.max(-maxX, Math.min(maxX, tx));
       ty = Math.max(-maxY, Math.min(maxY, ty));
@@ -1924,16 +2380,29 @@ box-shadow:var(--lift)}\
       if (stage.contains(e.target)) return;
       e.preventDefault();
     }, { passive: false });
+    // Wheel zooms photos and videos. A trackpad pinch arrives as a wheel
+    // event with ctrlKey, with small deltas: scale smoothly by exp(-dy).
     stage.addEventListener('wheel', function (e) {
       e.preventDefault();
       e.stopPropagation();
-      if (videoShown()) return;
-      zoomAt(scale * (e.deltaY > 0 ? 0.9 : 1.12), e.clientX, e.clientY);
+      var dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 16; else if (e.deltaMode === 2) dy *= 400;
+      var k = e.ctrlKey ? Math.exp(-dy * 0.01) : (dy > 0 ? 0.9 : dy < 0 ? 1.12 : 1);
+      zoomAt(scale * k, e.clientX, e.clientY);
+    }, { passive: false });
+    // Safari on the Mac sends a trackpad pinch as gesture events.
+    var gestureScale = 1;
+    stage.addEventListener('gesturestart', function (e) {
+      e.preventDefault();
+      gestureScale = scale;
+    }, { passive: false });
+    stage.addEventListener('gesturechange', function (e) {
+      e.preventDefault();
+      zoomAt(gestureScale * (e.scale || 1), e.clientX, e.clientY);
     }, { passive: false });
 
     var lastTap = 0;
     stage.addEventListener('dblclick', function (e) {
-      if (videoShown()) return;
       e.preventDefault();
       if (scale > 1.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY);
     });
@@ -1956,7 +2425,6 @@ box-shadow:var(--lift)}\
     }
     stage.addEventListener('pointerdown', function (e) {
       if (e.button != null && e.button !== 0) return;
-      if (videoShown()) return; // the video's own controls take the pointer
       stage.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, e);
       if (pointers.size === 2) {
@@ -2025,13 +2493,17 @@ box-shadow:var(--lift)}\
       vid.style.width = w + 'px';
       vid.style.height = h + 'px';
     }
-    img.addEventListener('load', fitVideoToPoster);
+    img.addEventListener('load', function () { fitVideoToPoster(); placeVbar(); });
+    window.addEventListener('resize', placeVbar);
+    box.cleanup = function () { window.removeEventListener('resize', placeVbar); };
+    vid.addEventListener('loadedmetadata', placeVbar);
     function markVideoReady() {
       if (!stage.classList.contains('is-video')) return;
       if (vid.readyState < 2) return; // HAVE_CURRENT_DATA: a frame is decoded
       fitVideoToPoster();
       stage.classList.add('video-ready');
-      vid.controls = true;
+      vid.controls = false;
+      placeVbar();
     }
     vid.addEventListener('loadeddata', markVideoReady);
     vid.addEventListener('playing', markVideoReady);
@@ -2103,6 +2575,9 @@ box-shadow:var(--lift)}\
       if (many) ct.textContent = (at + 1) + ' / ' + shots.length;
       goBtn.style.display = pageArticle(shots[at].from) ? '' : 'none';
       syncRail();
+      vbar.hidden = !(shot.isVideo || shot.video);
+      syncVbar();
+      placeVbar();
     }
     function go(d) { showAt(at + d, d); }
     showAt(at, 0);
@@ -2124,14 +2599,13 @@ box-shadow:var(--lift)}\
       var from = visual.getBoundingClientRect();
       var to = onScreen(origin);
       var jobs = [];
-      // Do not animate backdrop-filter. WebKit can paint that animation as a
-      // solid black sheet over the page.
-      var fadeGlass = [
-        { backgroundColor: 'rgba(6,8,12,.42)' },
-        { backgroundColor: 'rgba(6,8,12,0)' }
-      ];
-      jobs.push(anim(box, fadeGlass, { duration: 320, easing: EASE_OUT }).finished);
-      var chrome = box.querySelectorAll('.lb, .ct, .go, .rail');
+      // The blur lives on ::before. Fade that layer's opacity, the way Glance
+      // clears the page behind its card: a critically damped spring, about
+      // 233 ms. Do not animate backdrop-filter itself; WebKit can paint that
+      // as a solid black sheet.
+      box.classList.remove('xtv-shade-on');
+      box.classList.add('xtv-closing');
+      var chrome = box.querySelectorAll('.lb, .ct, .go, .rail, .vbar, .zoom');
       for (var c = 0; c < chrome.length; c++) {
         jobs.push(anim(chrome[c], [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT }).finished);
       }
@@ -2152,7 +2626,7 @@ box-shadow:var(--lift)}\
           jobs.push(anim(piece, [
             { transform: startTf },
             { transform: endTf }
-          ], { duration: 320, easing: EASE_OUT }).finished);
+          ], { duration: 350, easing: GLANCE_OUT }).finished);
         }
       } else {
         for (var q = 0; q < pieces.length; q++) {
@@ -2166,7 +2640,11 @@ box-shadow:var(--lift)}\
       }
       return Promise.all(jobs);
     };
-    anim(box, [{ backgroundColor: 'rgba(6,8,12,0)' }, { backgroundColor: 'rgba(6,8,12,.42)' }], { duration: 280, easing: EASE });
+    // Glance opens its backdrop on a 350 ms spring with a little bounce.
+    if (RM) box.classList.add('xtv-shade-on');
+    else requestAnimationFrame(function () {
+      requestAnimationFrame(function () { box.classList.add('xtv-shade-on'); });
+    });
     var from = onScreen(thumb);
     var shownEl = img;
     var zoomIn = function () {
@@ -2270,10 +2748,66 @@ box-shadow:var(--lift)}\
       if (rb && n) rb.setAttribute('title', W_.showRepliesOf(n));
     }
   }
+  // Timeline ads: X labels them "Ad", "Ad from <site>", or puts twclid on
+  // the link. Fold the post and leave one line the reader can open.
+  var adOpen = {};
+  function isAdLabel(t) {
+    if (!t || t.length > 80) return false;
+    if (t === 'Ad' || t === 'Promoted' || t === '廣告' || t === '推广' || t === '推廣') return true;
+    if (/^Ad from\s+\S/i.test(t)) return true;
+    return false;
+  }
+  function isAdArticle(art) {
+    if (art.querySelector('a[href*="twclid="]')) return true;
+    if (art.closest('[data-testid="placementTracking"]')) return true;
+    var nodes = art.querySelectorAll('span, a, div');
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (n.closest('[data-testid="tweetText"]')) continue;
+      if (n.parentElement && n.parentElement.closest('article') !== art) continue;
+      if (n.childElementCount > 3) continue;
+      if (isAdLabel((n.textContent || '').replace(/\s+/g, ' ').trim())) return true;
+    }
+    return false;
+  }
+  function syncAdFold(art) {
+    var id = articleStatus(art) || '';
+    var btn = art.querySelector(':scope > .xtv-ad-toggle');
+    if (!isAdArticle(art)) {
+      if (btn) btn.remove();
+      art.classList.remove('xtv-ad', 'xtv-ad-folded');
+      return;
+    }
+    art.classList.add('xtv-ad');
+    if (!btn) {
+      btn = button('xtv-ad-toggle', '', '', function () {
+        var folded = art.classList.toggle('xtv-ad-folded');
+        var key = articleStatus(art) || '';
+        if (key) adOpen[key] = !folded;
+        btn.textContent = folded ? W_.showAd : W_.hideAd;
+        btn.setAttribute('aria-expanded', folded ? 'false' : 'true');
+      });
+      art.insertBefore(btn, art.firstChild);
+    }
+    var open = !!(id && adOpen[id]);
+    art.classList.toggle('xtv-ad-folded', !open);
+    btn.textContent = open ? W_.hideAd : W_.showAd;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function scanAds() {
+    var arts = document.querySelectorAll(POST);
+    for (var i = 0; i < arts.length; i++) {
+      var art = arts[i];
+      if (layer && layer.root.contains(art)) continue;
+      if (postOf(art) !== art) continue;
+      syncAdFold(art);
+    }
+  }
+
   var pending = 0;
   new MutationObserver(function () {
     if (pending) return;
-    pending = requestAnimationFrame(function () { pending = 0; decorate(); });
+    pending = requestAnimationFrame(function () { pending = 0; decorate(); scanAds(); });
   }).observe(document.documentElement, { childList: true, subtree: true });
   window.addEventListener('popstate', closeAll);
 })();

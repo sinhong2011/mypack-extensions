@@ -258,3 +258,54 @@ test('isFileVideoUrl rejects blob streams', () => {
   assert.equal(isFileVideoUrl('blob:https://x.com/abc'), false);
   assert.equal(isFileVideoUrl(''), false);
 });
+
+const { storedTranslation, langKey, translationOffered, parseGrokTranslation, renderTranslation, normTweet } = require('./x-thread-view.user.js');
+
+test('langKey folds tags; Chinese keeps its script', () => {
+  assert.equal(langKey('en-GB'), 'en');
+  assert.equal(langKey('ja'), 'ja');
+  assert.equal(langKey('zh-HK'), 'zh-hant');
+  assert.equal(langKey('zh-TW'), 'zh-hant');
+  assert.equal(langKey('zh-CN'), 'zh-hans');
+  assert.equal(langKey('zh'), 'zh');
+  assert.equal(langKey('und'), '');
+});
+
+test('translationOffered: stored translation, or a different post language', () => {
+  assert.equal(translationOffered({ id: '1', text: 'hello', lang: 'en' }, 'zh-HK'), true);
+  assert.equal(translationOffered({ id: '1', text: 'hello', lang: 'en' }, 'en-US'), false);
+  assert.equal(translationOffered({ id: '1', text: '你好', lang: 'zh' }, 'zh-HK'), false);
+  assert.equal(translationOffered({ id: '1', text: '你好', lang: 'zh-CN' }, 'zh-HK'), true);
+  assert.equal(translationOffered({ id: '1', text: 'hello', lang: '' }, 'zh-HK'), false);
+  assert.equal(translationOffered({ id: '1', text: 'hello', lang: 'en', tr: { text: '你好' } }, 'en'), true);
+});
+
+test('normTweet keeps lang and a stored Grok translation from TweetDetail', () => {
+  const t = normTweet({
+    __typename: 'Tweet', rest_id: '9',
+    legacy: { full_text: 'hello', lang: 'en' },
+    grok_translated_post_with_availability: { is_available: true, data: { translation: '你好', localized_source_language: '英文', source_language: 'en' } }
+  });
+  assert.equal(t.lang, 'en');
+  assert.equal(t.tr.text, '你好');
+  assert.equal(t.tr.sourceName, '英文');
+  assert.equal(storedTranslation({ grok_translated_post_with_availability: { is_available: false, data: { translation: 'x' } } }), null);
+});
+
+test('parseGrokTranslation joins the streamed POST lines', () => {
+  const raw = [
+    JSON.stringify({ result: { content_type: 'POST', text: '你好，' } }),
+    JSON.stringify({ result: { content_type: 'POLL', index: 0, text: 'ignored' } }),
+    JSON.stringify({ result: { content_type: 'POST', text: '世界', entities: { urls: [] } } })
+  ].join('\n');
+  assert.equal(parseGrokTranslation(raw).text, '你好，世界');
+  assert.equal(parseGrokTranslation('{"error":{"message":"nope"}}').error, 'nope');
+});
+
+test('renderTranslation escapes and links mentions, hashtags and urls', () => {
+  const html = renderTranslation('see <b> @bob #香港 https://example.com/a', null);
+  assert.ok(html.includes('&lt;b&gt;'), html);
+  assert.ok(html.includes('<a href="/bob">@bob</a>'), html);
+  assert.ok(html.includes('<a href="/hashtag/%E9%A6%99%E6%B8%AF">#香港</a>'), html);
+  assert.ok(html.includes('<a href="https://example.com/a" target="_blank" rel="noopener">https://example.com/a</a>'), html);
+});
