@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.26
+// @version      0.12.27
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -815,6 +815,8 @@ box-shadow:var(--lift)}\
 .xtv-dlg.glass.dim{--xtv-glass-bg:rgba(30,39,50,.70)}\
 .xtv-dlg.glass.dark{--xtv-glass-bg:rgba(22,24,28,.72)}\
 .xtv-dlg.glass::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;background:var(--xtv-glass-bg);-webkit-backdrop-filter:blur(40px) saturate(1.5);backdrop-filter:blur(40px) saturate(1.5)}\
+.xtv-layer.xtv-scrolling::before{-webkit-backdrop-filter:blur(6px) saturate(1.35);backdrop-filter:blur(6px) saturate(1.35)}\
+.xtv-layer.xtv-scrolling .xtv-dlg.glass::before{-webkit-backdrop-filter:blur(8px) saturate(1.5);backdrop-filter:blur(8px) saturate(1.5)}\
 .xtv-dlg.glass>.xtv-body{position:relative;z-index:1}\
 .xtv-dlg.under{pointer-events:none}\
 .xtv-dlg.under>.xtv-grab{opacity:0}\
@@ -1732,6 +1734,38 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
   // bindDrawer: swipe handle + top bar. Drag toward the outside edge to
   // dismiss / change snap. Interactive controls in the top bar are skipped
   // so back / open keep their click (pointer capture must not steal them).
+  // While the drawer content scrolls, lower the two stacked glass blurs
+  // (the scrim on .xtv-layer::before and the panel on .xtv-dlg.glass::before)
+  // and put them back when scrolling stops. Switch the filter in one step;
+  // do not animate backdrop-filter.
+  var scrollBlurTimer = 0;
+  var SCROLL_BLUR_IDLE_MS = 160;
+  function drawerScrollRoot() {
+    return layer && layer.root ? layer.root : null;
+  }
+  function clearDrawerScrolling() {
+    if (scrollBlurTimer) {
+      clearTimeout(scrollBlurTimer);
+      scrollBlurTimer = 0;
+    }
+    var root = drawerScrollRoot();
+    if (root) root.classList.remove('xtv-scrolling');
+  }
+  function onDrawerContentScroll() {
+    var root = drawerScrollRoot();
+    if (!root) return;
+    root.classList.add('xtv-scrolling');
+    if (scrollBlurTimer) clearTimeout(scrollBlurTimer);
+    var target = root;
+    scrollBlurTimer = setTimeout(function () {
+      scrollBlurTimer = 0;
+      target.classList.remove('xtv-scrolling');
+    }, SCROLL_BLUR_IDLE_MS);
+  }
+  function onDrawerContentScrollEnd() {
+    clearDrawerScrolling();
+  }
+
   function bindDrawer(s) {
     var sheet = s.el;
     var grab = sheet.querySelector('.xtv-grab');
@@ -1839,6 +1873,8 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       node.addEventListener('pointerdown', ptrDown);
     });
     scroll.addEventListener('pointerdown', ptrDownScroll);
+    scroll.addEventListener('scroll', onDrawerContentScroll, { passive: true });
+    scroll.addEventListener('scrollend', onDrawerContentScrollEnd);
     sheet.addEventListener('pointermove', onMove);
     sheet.addEventListener('pointerup', onUp);
     sheet.addEventListener('pointercancel', onUp);
