@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.9
+// @version      0.12.25
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -105,7 +105,9 @@
       media: media,
       replyTo: L.in_reply_to_status_id_str || (r.reply_to_results && r.reply_to_results.rest_id) || '',
       replyToHandle: L.in_reply_to_screen_name || (rtu && rtu.core && rtu.core.screen_name) || (rtu && rtu.legacy && rtu.legacy.screen_name) || '',
-      quoted: null
+      quoted: null,
+      lang: L.lang || D.lang || '',
+      tr: storedTranslation(r)
     };
     if ((depth || 0) < 1 && quoted && quoted.result) t.quoted = normTweet(quoted.result, 1);
     return t;
@@ -209,10 +211,28 @@
     var m = /\/status\/(\d+)/.exec(String(href || ''));
     return m ? m[1] : '';
   }
-  // photoIndexFromHref: X's /status/<id>/photo/N links are 1-based.
+  // photoIndexFromHref: X's /status/<id>/photo/N and /video/N links are
+  // 1-based positions among all media of the post (photos and videos).
   function photoIndexFromHref(href) {
-    var m = /\/photo\/(\d+)/.exec(String(href || ''));
+    var m = /\/(?:photo|video)\/(\d+)(?:[/?#]|$)/.exec(String(href || ''));
     return m ? Math.max(0, parseInt(m[1], 10) - 1) : 0;
+  }
+  // mediaIndexFromHref is the same position, or -1 when the link has none.
+  function mediaIndexFromHref(href) {
+    var m = /\/(?:photo|video)\/(\d+)(?:[/?#]|$)/.exec(String(href || ''));
+    return m ? Math.max(0, parseInt(m[1], 10) - 1) : -1;
+  }
+  // mediaStemOf is the media id in a pbs.twimg.com photo or video-thumb URL,
+  // to match an on-page thumbnail to the post's media list.
+  function mediaStemOf(url) {
+    var m = /pbs\.twimg\.com\/(?:media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\/([^/?#]+)/.exec(String(url || ''));
+    return m ? m[1] : '';
+  }
+  // isFileVideoUrl: X streams timeline video through MSE, so the <video> src
+  // is a blob: URL that another <video> cannot play. Only an http(s) file
+  // (mp4, or HLS which WebKit plays) is usable in the viewer.
+  function isFileVideoUrl(url) {
+    return /^https?:\/\//i.test(String(url || ''));
   }
 
   // mediaUrlOf strips a pbs name= size so openViewer can ask for large.
@@ -374,15 +394,147 @@
     return !!fallback;
   }
 
+  // ---- X's post translation ---------------------------------------------------
+
+  // storedTranslation: X (2026) can send its Grok translation of a post
+  // inside TweetDetail, as grok_translated_post_with_availability:
+  // { is_available, data: { translation, source_language,
+  // localized_source_language, entities } }. Null when there is none.
+  function storedTranslation(r) {
+    var g = r && r.grok_translated_post_with_availability;
+    var d = g && g.is_available !== false && g.data;
+    if (!d || typeof d.translation !== 'string' || !d.translation.trim()) return null;
+    return { text: d.translation, source: d.source_language || '', sourceName: d.localized_source_language || '', entities: d.entities || null };
+  }
+
+  // langKey folds a language tag to the language X compares: "en-GB" is
+  // "en"; Chinese keeps its script ("zh-HK"/"zh-TW" are zh-Hant, "zh-CN" is
+  // zh-Hans); "und", "zxx" and "qme" (media only) are no language.
+  function langKey(code) {
+    var l = String(code || '').toLowerCase().replace(/_/g, '-');
+    if (!l || /^(und|zxx|qme|qam|art|mis)$/.test(l)) return '';
+    if (/^zh\b/.test(l)) {
+      if (/-(hant|tw|hk|mo)\b/.test(l)) return 'zh-hant';
+      if (/-(hans|cn|sg|my)\b/.test(l)) return 'zh-hans';
+      return 'zh';
+    }
+    if (l === 'in') return 'id';
+    if (l === 'iw') return 'he';
+    return l.split('-')[0];
+  }
+
+  // translationOffered: show X's "Show translation" when X already sent a
+  // translation, or when the post's language differs from the page's.
+  // A bare "zh" does not say Simplified or Traditional, so it counts as
+  // the same language as either.
+  function translationOffered(t, uiLang) {
+    if (!t || !t.id) return false;
+    if (t.tr) return true;
+    var post = langKey(t.lang), ui = langKey(uiLang);
+    if (!post || !ui) return false;
+    if (post === ui) return false;
+    if ((post === 'zh' && ui.indexOf('zh') === 0) || (ui === 'zh' && post.indexOf('zh') === 0)) return false;
+    return !!(t.text || '').trim();
+  }
+
+  // parseGrokTranslation reads the answer of X's Grok translation call
+  // (POST /2/grok/translation.json): lines of JSON, each { result: {
+  // content_type: "POST", text, entities } } or { error }. The text parts
+  // join in order.
+  function parseGrokTranslation(raw) {
+    var text = '', entities = null, error = '';
+    String(raw || '').split('\n').forEach(function (line) {
+      line = line.trim();
+      if (!line) return;
+      var o;
+      try { o = JSON.parse(line); } catch (e) { return; }
+      if (!o || typeof o !== 'object') return;
+      if (o.error) { error = (o.error && o.error.message) || 'error'; return; }
+      var res = o.result && typeof o.result === 'object' ? o.result : o;
+      if (res.content_type && res.content_type !== 'POST') return;
+      if (typeof res.text === 'string') text += res.text;
+      else if (typeof res.translated_text === 'string') text += res.translated_text;
+      if (res.entities && typeof res.entities === 'object') entities = mergeTrEntities(entities, res.entities);
+      if (typeof res.localized_source_language === 'string' && res.localized_source_language) entities = entities || {};
+    });
+    return { text: text.trim(), entities: entities, error: text.trim() ? '' : error };
+  }
+  function mergeTrEntities(a, b) {
+    if (!a) return b;
+    var out = {};
+    ['hashtags', 'symbols', 'urls', 'user_mentions'].forEach(function (k) {
+      out[k] = [].concat(a[k] || [], b[k] || []);
+    });
+    return out;
+  }
+
+  // renderTranslation: the translated text as safe HTML, its links,
+  // @mentions and #hashtags clickable where X gives their places
+  // (code-point indices), else by the same patterns as renderText.
+  function renderTranslation(text, entities) {
+    text = unent(String(text || ''));
+    var cps = Array.from(text);
+    var spans = [];
+    function add(list, make) {
+      (list || []).forEach(function (x) {
+        var ix = x && x.indices;
+        if (!ix || ix.length !== 2 || !(ix[1] > ix[0]) || ix[0] < 0 || ix[1] > cps.length) return;
+        var html = make(cps.slice(ix[0], ix[1]).join(''), x);
+        if (html) spans.push({ a: ix[0], b: ix[1], html: html });
+      });
+    }
+    if (entities) {
+      add(entities.urls, function (shown, x) {
+        var href = x.expanded_url || x.url || '';
+        if (!/^https?:\/\//i.test(href)) return '';
+        return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + esc(x.display_url || shown) + '</a>';
+      });
+      add(entities.user_mentions, function (shown, x) {
+        var h = x.screen_name || shown.replace(/^@/, '');
+        return '<a href="/' + esc(h) + '">' + esc(shown) + '</a>';
+      });
+      add(entities.hashtags, function (shown) {
+        return '<a href="/hashtag/' + encodeURIComponent(shown.replace(/^#/, '')) + '">' + esc(shown) + '</a>';
+      });
+    }
+    spans.sort(function (p, q) { return p.a - q.a; });
+    var html = '', at = 0;
+    spans.forEach(function (sp) {
+      if (sp.a < at) return;
+      html += plainLinks(cps.slice(at, sp.a).join(''));
+      html += sp.html;
+      at = sp.b;
+    });
+    html += plainLinks(cps.slice(at).join(''));
+    return html.trim().replace(/\n/g, '<br>');
+  }
+  function plainLinks(text) {
+    var html = '';
+    var re = /(https?:\/\/[^\s<>"']+)|(^|[^\w])@(\w{1,15})|(^|[^\w&])#([\p{L}\p{N}_]+)/gu;
+    var last = 0, m;
+    while ((m = re.exec(text))) {
+      html += esc(text.slice(last, m.index));
+      if (m[1]) html += '<a href="' + esc(m[1]) + '" target="_blank" rel="noopener">' + esc(m[1]) + '</a>';
+      else if (m[3]) html += esc(m[2]) + '<a href="/' + esc(m[3]) + '">@' + esc(m[3]) + '</a>';
+      else html += esc(m[4]) + '<a href="/hashtag/' + encodeURIComponent(m[5]) + '">#' + esc(m[5]) + '</a>';
+      last = re.lastIndex;
+    }
+    html += esc(text.slice(last));
+    return html;
+  }
+
   if (typeof document === 'undefined') {
     if (typeof module === 'object' && module.exports) {
       module.exports = {
         parseDetail: parseDetail, renderText: renderText, normTweet: normTweet, statusIdOf: statusIdOf, photoIndexFromHref: photoIndexFromHref, mediaUrlOf: mediaUrlOf,
+        mediaIndexFromHref: mediaIndexFromHref, mediaStemOf: mediaStemOf, isFileVideoUrl: isFileVideoUrl,
         snapHeights: snapHeights, snapPoints: snapPoints, nearestSnap: nearestSnap, shouldDismiss: shouldDismiss,
         rubberBand: rubberBand, dragOffset: dragOffset,
         stackPose: stackPose, poseTransform: poseTransform, normalizePlacement: normalizePlacement,
         normalizeSnapPref: normalizeSnapPref, resolveDefaultSnap: resolveDefaultSnap,
         DRAWER_FULL_INSET_REM: DRAWER_FULL_INSET_REM, DISMISS_MIN_PX: DISMISS_MIN_PX, DISMISS_RATIO: DISMISS_RATIO
+        , storedTranslation: storedTranslation, langKey: langKey, translationOffered: translationOffered,
+        parseGrokTranslation: parseGrokTranslation, renderTranslation: renderTranslation
       };
     }
     return;
@@ -395,12 +547,26 @@
     post: '貼文', close: '關閉', open: '開啟貼文', showReplies: function (n) { return '顯示 ' + n + ' 則回覆'; },
     replies: function (n) { return n + ' 則回覆'; }, more: '顯示更多回覆', none: '還沒有回覆', end: '已顯示所有回覆',
     replyingTo: '回覆給', failed: '無法載入這篇貼文。', openInstead: '改為開啟貼文', views: '次查看',
-    goTo: '前往回覆', repliesHead: '回覆', photo: '相片', reply: '回覆', showRepliesOf: function (n) { return n + ' 則回覆，按此查看'; }
+    goTo: '前往回覆', repliesHead: '回覆', photo: '相片', reply: '回覆', showRepliesOf: function (n) { return n + ' 則回覆，按此查看'; },
+    showParent: '顯示上文', hideParent: '收起上文',
+    showAd: '顯示廣告', hideAd: '收起廣告',
+    closeAll: '關閉全部',
+    showTranslation: '顯示翻譯', showOriginal: '顯示原文', translating: '正在翻譯',
+    translatedFrom: function (l) { return '翻譯自' + l; }, translated: '已翻譯', translationFailed: '無法取得翻譯',
+    play: '播放', pause: '暫停', seek: '播放進度', mute: '靜音', unmute: '取消靜音', volume: '音量',
+    zoomIn: '放大', zoomOut: '縮小', zoomReset: '重設縮放',
   } : {
     post: 'Post', close: 'Close', open: 'Open post', showReplies: function (n) { return 'Show ' + n + (n === 1 ? ' reply' : ' replies'); },
     replies: function (n) { return n + (n === 1 ? ' reply' : ' replies'); }, more: 'Show more replies', none: 'No replies yet', end: 'That’s all the replies',
     replyingTo: 'Replying to', failed: 'This post could not be loaded.', openInstead: 'Open the post instead', views: 'Views',
-    goTo: 'Go to reply', repliesHead: 'Replies', photo: 'Photo', reply: 'Reply', showRepliesOf: function (n) { return n + (n === 1 ? ' reply' : ' replies') + ': show'; }
+    goTo: 'Go to reply', repliesHead: 'Replies', photo: 'Photo', reply: 'Reply', showRepliesOf: function (n) { return n + (n === 1 ? ' reply' : ' replies') + ': show'; },
+    showParent: 'Show earlier post', hideParent: 'Hide earlier post',
+    showAd: 'Show ad', hideAd: 'Hide ad',
+    closeAll: 'Close all',
+    showTranslation: 'Show translation', showOriginal: 'Show original', translating: 'Translating',
+    translatedFrom: function (l) { return 'Translated from ' + l; }, translated: 'Translated', translationFailed: 'Unable to fetch translation',
+    play: 'Play', pause: 'Pause', seek: 'Seek', mute: 'Mute', unmute: 'Unmute', volume: 'Volume',
+    zoomIn: 'Zoom in', zoomOut: 'Zoom out', zoomReset: 'Reset zoom',
   };
 
   // ---- capture X's own TweetDetail calls ------------------------------------
@@ -634,10 +800,10 @@ box-shadow:var(--lift)}\
 --bg:#1e2732;--edge:rgba(255,255,255,.06);--gloss:rgba(255,255,255,.12);--grip:rgba(255,255,255,.22);--lift:0 2px 8px rgba(0,0,0,.30),0 16px 40px rgba(0,0,0,.38),0 40px 96px rgba(0,0,0,.34)}\
 .xtv-dlg.dark{--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
 --bg:#16181c;--edge:rgba(255,255,255,.07);--gloss:rgba(255,255,255,.14);--grip:rgba(255,255,255,.22);--lift:0 2px 8px rgba(0,0,0,.40),0 16px 44px rgba(0,0,0,.50),0 40px 110px rgba(0,0,0,.45)}\
-.xtv-dlg.glass{background:transparent;--xtv-glass-bg:rgba(255,255,255,.82)}\
-.xtv-dlg.glass.dim{--xtv-glass-bg:rgba(30,39,50,.84)}\
-.xtv-dlg.glass.dark{--xtv-glass-bg:rgba(22,24,28,.86)}\
-.xtv-dlg.glass::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;background:var(--xtv-glass-bg);-webkit-backdrop-filter:blur(28px) saturate(1.45);backdrop-filter:blur(28px) saturate(1.45)}\
+.xtv-dlg.glass{background:transparent;--xtv-glass-bg:rgba(255,255,255,.68)}\
+.xtv-dlg.glass.dim{--xtv-glass-bg:rgba(30,39,50,.70)}\
+.xtv-dlg.glass.dark{--xtv-glass-bg:rgba(22,24,28,.72)}\
+.xtv-dlg.glass::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;background:var(--xtv-glass-bg);-webkit-backdrop-filter:blur(40px) saturate(1.5);backdrop-filter:blur(40px) saturate(1.5)}\
 .xtv-dlg.glass>.xtv-body{position:relative;z-index:1}\
 .xtv-dlg.under{pointer-events:none}\
 .xtv-dlg.under>.xtv-grab{opacity:0}\
@@ -652,6 +818,7 @@ box-shadow:var(--lift)}\
 .xtv-ttl h2{margin:0;font-size:20px;line-height:24px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .xtv-crumb{color:var(--sub);font-size:13px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\
 .xtv-ib{appearance:none;border:0;background:transparent;color:var(--fg);width:34px;height:34px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none;transition:background .2s}\
+.xtv-close-all[hidden]{display:none}\
 .xtv-ib:hover{background:var(--btnhover)}\
 .xtv-ib svg{width:20px;height:20px}\
 .xtv-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:env(safe-area-inset-bottom,0px)}\
@@ -664,6 +831,8 @@ box-shadow:var(--lift)}\
 .xtv-skel .l{display:flex;flex-direction:column;gap:8px;flex:1;padding-top:4px}\
 @keyframes xtv-shim{0%{background-position:100% 0}100%{background-position:0 0}}\
 .xtv-row{display:flex;gap:12px;padding:12px 12px 0;margin:0 8px;border-radius:18px;cursor:pointer;transition:background .2s}\
+.xtv-fold-btn{appearance:none;border:0;background:transparent;color:var(--accent);font:inherit;font-size:14px;padding:10px 16px 2px;cursor:pointer;text-align:left}\
+.xtv-fold.folded>.xtv-row{display:none}\
 .xtv-row:hover{background:var(--hover)}\
 .xtv-rail{display:flex;flex-direction:column;align-items:center;flex:none;width:40px}\
 .xtv-rail .up{width:2px;height:8px;margin:-12px 0 4px;background:var(--thread)}\
@@ -678,6 +847,12 @@ box-shadow:var(--lift)}\
 .xtv-badge svg{display:block;width:18px;height:18px}\
 .xtv-nr{display:inline-flex;gap:2px;align-items:center;min-width:0;max-width:100%}\
 .xtv-text{margin-top:2px;white-space:normal;overflow-wrap:anywhere}\
+.xtv-tr{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-top:6px;font-size:14px;line-height:20px;color:var(--sub)}\
+.xtv-tr-src{display:inline-flex;align-items:center;gap:4px}\
+.xtv-tr-src svg{width:16px;height:16px;display:block}\
+.xtv-tr-btn{appearance:none;border:0;background:transparent;padding:0;color:var(--accent);font:inherit;cursor:pointer}\
+.xtv-tr-btn:hover{text-decoration:underline}\
+.xtv-tr-btn[disabled]{color:var(--sub);cursor:default;text-decoration:none}\
 .xtv-media{display:grid;gap:2px;margin-top:12px;border-radius:16px;overflow:hidden;border:1px solid var(--line)}\
 .xtv-media.n2,.xtv-media.n3,.xtv-media.n4{grid-template-columns:1fr 1fr}\
 .xtv-media img,.xtv-media video{width:100%;max-height:510px;object-fit:cover;display:block;background:var(--line)}\
@@ -723,29 +898,69 @@ box-shadow:var(--lift)}\
 @keyframes xtv-rot{to{transform:rotate(360deg)}}\
 @keyframes xtv-flash{0%,30%{background:rgba(29,155,240,.18)}100%{background:transparent}}\
 .xtv-flash{animation:xtv-flash 1.6s ease-out}\
-.xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);display:flex;align-items:center;justify-content:center;padding:72px 72px 96px;touch-action:none;overscroll-behavior:none}\
+.xtv-light{position:fixed;inset:0;z-index:2147483010;background:transparent;display:flex;align-items:center;justify-content:center;padding:56px 56px 56px;touch-action:none;overscroll-behavior:none}\
+.xtv-light::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);opacity:0;transition:opacity 350ms linear(0, 0.042 5%, 0.141 10%, 0.267 15%, 0.399 20%, 0.526 25%, 0.639 30%, 0.735 35%, 0.813 40%, 0.875 45%, 0.922 50%, 0.957 55%, 0.981 60%, 0.997 65%, 1.007 70%, 1.012 75%, 1.015 80%, 1.015 85%, 1.014 90%, 1.012 95%, 1)}\
+.xtv-light.xtv-shade-on::before{opacity:1}\
+.xtv-light.xtv-closing::before{opacity:0;transition-duration:233ms;transition-timing-function:linear(0, 0.041 5%, 0.133 10%, 0.246 15%, 0.363 20%, 0.472 25%, 0.570 30%, 0.654 35%, 0.725 40%, 0.784 45%, 0.832 50%, 0.871 55%, 0.902 60%, 0.927 65%, 0.946 70%, 0.962 75%, 0.974 80%, 0.983 85%, 0.990 90%, 0.996 95%, 1)}\
+@media (prefers-reduced-motion:reduce){.xtv-light::before{transition:none}}\
+.xtv-ad-toggle{display:none;appearance:none;border:0;background:transparent;color:rgb(113,118,123);font:inherit;font-size:15px;line-height:20px;padding:12px 16px;cursor:pointer;text-align:left;width:100%}\
+article.xtv-ad>.xtv-ad-toggle{display:block}\
+article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 @keyframes xtv-fade{from{opacity:0}to{opacity:1}}\
-.xtv-light .stage{position:relative;z-index:1;flex:1;min-width:0;min-height:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
+.xtv-light .stage{position:relative;z-index:1;flex:1;min-width:0;min-height:0;width:100%;height:100%;display:grid;place-items:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
 .xtv-light .stage.zoomed{cursor:grab}\
 .xtv-light .stage.zoomed.dragging{cursor:grabbing}\
-.xtv-light .stage>img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none}\
-.xtv-light .lb{position:absolute;z-index:5;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:rgba(22,24,28,.62);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,transform .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
-.xtv-light .lb:hover{background:rgba(39,44,48,.78);transform:scale(1.04)}\
+.xtv-light .stage>video{transform-origin:center center;will-change:transform;grid-area:1/1;max-width:100%;max-height:100%;object-fit:contain;border-radius:20px;background:#000;opacity:0;pointer-events:none;transition:opacity .18s ease}\
+.xtv-light .stage.is-video{cursor:zoom-in}\
+.xtv-light .stage.is-video.zoomed{cursor:grab}\
+.xtv-light .stage.video-ready>video{opacity:1;pointer-events:auto}\
+.xtv-light .stage>img{grid-area:1/1;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none;position:relative;z-index:1;transition:opacity .18s ease}\
+.xtv-light .stage.video-ready>img{opacity:0}\
+.xtv-light .lb{position:absolute;z-index:5;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:transparent;color:#fff;display:grid;place-items:center;cursor:pointer;transition:transform .2s;box-shadow:none}\
+.xtv-light .lb:hover{background:transparent;transform:scale(1.04)}\
 .xtv-light .lb svg{width:20px;height:20px}\
 .xtv-light .x{top:18px;right:18px;left:auto}\
 .xtv-light .p{left:18px;top:50%;margin-top:-20px}\
 .xtv-light .nx{right:18px;top:50%;margin-top:-20px}\
-.xtv-light .ct{position:absolute;z-index:5;top:22px;left:18px;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
-.xtv-light .go{position:absolute;z-index:5;top:18px;right:66px;bottom:auto;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
-.xtv-light .go:hover{background:rgba(39,44,48,.78)}\
-.xtv-light.has-rail{padding-bottom:88px}\
+.xtv-light .tl{position:absolute;z-index:6;top:16px;left:16px;display:flex;align-items:center;gap:8px}\
+.xtv-light .ct{position:relative;z-index:5;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:transparent;border:0;box-shadow:none}\
+.xtv-light .go{position:absolute;z-index:5;top:18px;right:66px;bottom:auto;appearance:none;border:0;border-radius:999px;background:transparent;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;box-shadow:none}\
+.xtv-light .go:hover{background:transparent}\
+.xtv-light.has-rail{padding-bottom:76px}\
+.xtv-light.xtv-vbelow{padding-bottom:116px}\
+.xtv-light.xtv-vbelow.has-rail{padding-bottom:140px}\
+.xtv-light.xtv-clean.xtv-vbelow,.xtv-light.xtv-clean.xtv-vbelow.has-rail{padding-bottom:16px}\
+.xtv-light.xtv-clean{padding:16px}\
+.xtv-light.xtv-clean.has-rail{padding-bottom:16px}\
+.xtv-light .lb,.xtv-light .tl,.xtv-light .go,.xtv-light .rail,.xtv-light .vbar{transition:opacity .18s ease}\
+.xtv-light.xtv-closing .lb,.xtv-light.xtv-closing .tl,.xtv-light.xtv-closing .ct,.xtv-light.xtv-closing .go,.xtv-light.xtv-closing .rail,.xtv-light.xtv-closing .vbar,.xtv-light.xtv-closing .zoom{opacity:0;pointer-events:none}\
+.xtv-light.xtv-clean .lb,.xtv-light.xtv-clean .tl,.xtv-light.xtv-clean .go,.xtv-light.xtv-clean .rail,.xtv-light.xtv-clean .vbar{opacity:0;pointer-events:none}\
 .xtv-light .rail{position:absolute;z-index:4;left:50%;bottom:max(14px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:inline-flex;width:max-content;max-width:calc(100vw - 140px);gap:8px;align-items:center;padding:4px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;scrollbar-width:none}\
 .xtv-light .rail::-webkit-scrollbar{display:none}\
+.xtv-light .vbar{position:absolute;z-index:6;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;width:min(560px,calc(100% - 24px));padding:6px 12px 6px 6px;border-radius:999px;background:rgba(22,24,28,.66);color:#fff;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28);font:600 12px -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;touch-action:none}\
+.xtv-light .vbar[hidden]{display:none}\
+.xtv-light .vbar button{appearance:none;border:0;background:transparent;color:#fff;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none;padding:0}\
+.xtv-light .vbar button:hover{background:rgba(255,255,255,.14)}\
+.xtv-light .vbar button svg{width:20px;height:20px;display:block}\
+.xtv-light .vbar .vt{flex:none;min-width:34px;text-align:center;opacity:.92}\
+.xtv-light .vbar input[type=range]{appearance:none;-webkit-appearance:none;height:4px;border-radius:999px;background:linear-gradient(to right,#fff var(--p,0%),rgba(255,255,255,.3) var(--p,0%));outline:none;cursor:pointer;margin:0;flex:1;min-width:40px}\
+.xtv-light .vbar input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#fff;border:0;box-shadow:0 1px 4px rgba(0,0,0,.4)}\
+.xtv-light .vbar .vgroup{display:flex;align-items:center;gap:2px;flex:none}\
+.xtv-light .vbar .vvol{flex:none;width:0!important;opacity:0;pointer-events:none;transition:width .2s ease,opacity .18s ease}\
+@media (hover:hover){.xtv-light .vbar .vgroup:hover .vvol,.xtv-light .vbar .vgroup:focus-within .vvol{width:76px!important;opacity:1;pointer-events:auto}}\
+@media (hover:none){.xtv-light .vbar .vvol{width:64px!important;opacity:1;pointer-events:auto}}\
+.xtv-light .vbar .vtime-d{opacity:.7}\
+.xtv-light .zoom{position:relative;z-index:6;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:transparent;color:#fff;border:0;box-shadow:none}\
+.xtv-light .zoom button{appearance:none;border:0;background:transparent;color:#fff;min-width:34px;height:34px;border-radius:999px;display:grid;place-items:center;cursor:pointer;padding:0 6px;font:600 13px -apple-system,BlinkMacSystemFont,sans-serif}\
+.xtv-light .zoom button:hover{background:transparent}\
+.xtv-light .zoom button svg{width:20px;height:20px;display:block}\
+.xtv-light .zoom .zl{min-width:46px;font-variant-numeric:tabular-nums}\
+@media (max-width:520px){.xtv-light .vbar .vvol{display:none}.xtv-light .vbar{gap:6px;padding-right:8px}}\
 .xtv-light .th{appearance:none;border:0;padding:0;flex:none;width:48px;height:48px;border-radius:10px;overflow:hidden;cursor:pointer;background:transparent;box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:.55;transform:none;outline:1.5px solid transparent;outline-offset:1px;transition:opacity .22s ease,outline-color .22s ease,box-shadow .22s ease}\
 .xtv-light .th img{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.04);display:block;pointer-events:none;border-radius:inherit}\
 .xtv-light .th:hover{opacity:.82}\
 .xtv-light .th.on{opacity:1;outline-color:rgba(255,255,255,.88);box-shadow:0 8px 20px rgba(0,0,0,.4)}\
-@media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto}.xtv-light .stage>img{transition:none}}';
+@media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto}.xtv-light .frame>img{transition:none}}';
 
   var styled = false;
   function ensureStyle() {
@@ -833,6 +1048,8 @@ box-shadow:var(--lift)}\
   // Motion: one easing, X's speed; none when the system asks for less.
   var RM = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
   var EASE = 'cubic-bezier(.2,.8,.2,1)', EASE_OUT = 'cubic-bezier(.4,0,.2,1)';
+  // Zen/Glance closing curve: 1 - (1 - t)^6.
+  var GLANCE_OUT = 'linear(0, 0.265 5%, 0.469 10%, 0.623 15%, 0.738 20%, 0.822 25%, 0.882 30%, 0.925 35%, 0.953 40%, 0.972 45%, 0.984 50%, 0.992 55%, 0.996 60%, 0.998 65%, 0.999 70%, 1)';
   function anim(node, frames, opts) {
     if (RM || !node.animate) return { finished: Promise.resolve() };
     var a = node.animate(frames, opts);
@@ -961,7 +1178,7 @@ box-shadow:var(--lift)}\
       } else {
         var img = document.createElement('img');
         img.src = sized(m.url, n > 1 ? 'small' : 'medium'); img.loading = 'lazy'; img.alt = W_.photo;
-        var shot = ctx.photo(m.url, t.id);
+        var shot = ctx.photo(m.url, t.id, img);
         img.addEventListener('click', function (e) { e.stopPropagation(); ctx.viewer(shot, img); });
         box.appendChild(img);
       }
@@ -1023,6 +1240,120 @@ box-shadow:var(--lift)}\
     return f.childNodes.length ? f : null;
   }
 
+  // translationEl: X's own post translation, under the post text, as X
+  // puts its Grok translation control. The control says "Show translation"
+  // (顯示翻譯); a click shows X's translation in place of the text, with
+  // "Translated from <language>" (翻譯自…) and "Show original" (顯示原文).
+  // The translation is the one X sent in TweetDetail, else X's Grok
+  // translation call for this post. It is kept on the post, so a redraw
+  // of the drawer keeps it.
+  var GROK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12.7 3.2c-4.9 0-7.6 3.4-7.6 7.1 0 2.6 1.3 4.6 3.3 5.6L6.2 20l3.6-2.6c.9.3 1.9.4 2.9.4 4.9 0 7.6-3.4 7.6-7.1 0-4.2-2.8-7.5-7.6-7.5zm3.9 6.2-4.8 5.3-2.5-2.6-2.6 2.6 4.8-5.3 2.5 2.6z"/></svg>';
+  function uiLang() {
+    return document.documentElement.lang || navigator.language || '';
+  }
+  function translationEl(t, textEl) {
+    if (!translationOffered(t, uiLang())) return null;
+    var bar = el('div', 'xtv-tr');
+    var src = el('span', 'xtv-tr-src');
+    var btn = button('xtv-tr-btn', '', '', function () { toggleTranslation(t, textEl, bar); });
+    bar.appendChild(src);
+    bar.appendChild(btn);
+    paintTranslation(t, textEl, bar);
+    return bar;
+  }
+  function paintTranslation(t, textEl, bar) {
+    var st = t.trState || (t.trState = { show: false, loading: false, failed: false });
+    var src = bar.querySelector('.xtv-tr-src');
+    var btn = bar.querySelector('.xtv-tr-btn');
+    var name = (t.tr && t.tr.sourceName) || st.sourceName || '';
+    btn.disabled = !!st.loading;
+    if (st.loading) {
+      src.innerHTML = GROK_SVG;
+      src.hidden = false;
+      btn.textContent = W_.translating;
+      return;
+    }
+    if (st.show && t.tr) {
+      src.innerHTML = GROK_SVG + '<span>' + esc(name ? W_.translatedFrom(name) : W_.translated) + '</span>';
+      src.hidden = false;
+      btn.textContent = W_.showOriginal;
+      if (textEl.getAttribute('data-xtv-tr') !== '1') {
+        if (!textEl.hasAttribute('data-xtv-orig')) textEl.setAttribute('data-xtv-orig', textEl.innerHTML);
+        textEl.innerHTML = renderTranslation(t.tr.text, t.tr.entities);
+        textEl.setAttribute('data-xtv-tr', '1');
+      }
+      return;
+    }
+    if (textEl.getAttribute('data-xtv-tr') === '1') {
+      textEl.innerHTML = textEl.getAttribute('data-xtv-orig') || renderText(t);
+      textEl.removeAttribute('data-xtv-tr');
+    }
+    src.innerHTML = GROK_SVG;
+    src.hidden = false;
+    btn.textContent = st.failed ? W_.translationFailed + ' · ' + W_.showTranslation : W_.showTranslation;
+  }
+  function toggleTranslation(t, textEl, bar) {
+    var st = t.trState || (t.trState = { show: false, loading: false, failed: false });
+    if (st.loading) return;
+    if (st.show) { st.show = false; paintTranslation(t, textEl, bar); return; }
+    if (t.tr) { st.show = true; st.failed = false; paintTranslation(t, textEl, bar); return; }
+    st.loading = true; st.failed = false;
+    paintTranslation(t, textEl, bar);
+    fetchGrokTranslation(t.id).then(function (res) {
+      st.loading = false;
+      if (!res.text) { st.failed = true; paintTranslation(t, textEl, bar); return; }
+      t.tr = { text: res.text, source: '', sourceName: '', entities: res.entities };
+      st.show = true;
+      paintTranslation(t, textEl, bar);
+    }, function () {
+      st.loading = false; st.failed = true;
+      paintTranslation(t, textEl, bar);
+    });
+  }
+
+  // fetchGrokTranslation asks X's own Grok translation for a post, the call
+  // X's "Show translation" makes: POST api.x.com/2/grok/translation.json
+  // { content_type: "POST", id, dst_lang }, with the page's sign-in and the
+  // headers of the page's own TweetDetail request.
+  var trPending = {};
+  function dstLang() {
+    var l = String(uiLang() || 'en').replace(/_/g, '-');
+    var k = langKey(l);
+    if (k === 'zh-hant') return 'zh-TW';
+    if (k === 'zh-hans') return 'zh-CN';
+    return l || 'en';
+  }
+  function fetchGrokTranslation(id) {
+    var dst = dstLang();
+    var key = id + ':' + dst;
+    if (trPending[key]) return trPending[key];
+    var h = Object.assign({}, (tpl && tpl.headers) || {});
+    delete h['x-client-transaction-id'];
+    h['content-type'] = 'application/json';
+    var csrf = cookie('ct0');
+    if (csrf) h['x-csrf-token'] = csrf;
+    var body = JSON.stringify({ content_type: 'POST', id: String(id), dst_lang: dst });
+    function ask(url) {
+      return origFetch.call(Win, url, { method: 'POST', credentials: 'include', headers: h, body: body }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+      });
+    }
+    // X's web app calls api.x.com; if that is refused, try the same path on x.com.
+    var p = ask('https://api.x.com/2/grok/translation.json').catch(function () {
+      return ask(location.origin + '/i/api/2/grok/translation.json');
+    }).then(function (raw) {
+      var res = parseGrokTranslation(raw);
+      delete trPending[key];
+      return res;
+    }, function (e) {
+      delete trPending[key];
+      throw e;
+    });
+    trPending[key] = p;
+    return p;
+  }
+
   function quoteEl(q, ctx) {
     var box = el('div', 'xtv-quote');
     var head = el('div', 'xtv-who');
@@ -1036,7 +1367,9 @@ box-shadow:var(--lift)}\
     var m = mediaEl(q, ctx);
     if (m) box.appendChild(m);
     box.setAttribute('data-xtv-id', q.id);
-    box.addEventListener('click', function (e) { e.stopPropagation(); if (!e.target.closest('a,video,img')) ctx.open(q.id); });
+    // Clicking the quote text must stay a text selection. The reply icon
+    // on the row is what opens the next drawer.
+    box.addEventListener('click', function (e) { e.stopPropagation(); });
     return box;
   }
 
@@ -1054,7 +1387,10 @@ box-shadow:var(--lift)}\
     row.appendChild(rail);
     var main = el('div', 'xtv-main');
     main.appendChild(whoEl(t, false));
-    main.appendChild(el('div', 'xtv-text', renderText(t)));
+    var textEl = el('div', 'xtv-text', renderText(t));
+    main.appendChild(textEl);
+    var tr = translationEl(t, textEl);
+    if (tr) main.appendChild(tr);
     var m = mediaEl(t, ctx);
     if (m) main.appendChild(m);
     if (t.quoted) main.appendChild(quoteEl(t.quoted, ctx));
@@ -1062,12 +1398,12 @@ box-shadow:var(--lift)}\
     var f = footEl(t);
     if (f) main.appendChild(f);
     row.appendChild(main);
+    // A click on the reply text is for selecting it. Only the 💬 icon
+    // (button.xtv-act.open) opens the next drawer.
     row.addEventListener('click', function (e) {
       if (e.target.closest('a,video,button,img')) return;
       if (e.metaKey || e.ctrlKey) { window.open('/' + t.handle + '/status/' + t.id, '_blank'); return; }
-      ctx.open(t.id);
     });
-    row.addEventListener('keydown', function (e) { if (e.key === 'Enter') ctx.open(t.id); });
     return row;
   }
 
@@ -1084,7 +1420,10 @@ box-shadow:var(--lift)}\
     if (rp) { rp.style.margin = '0'; head.appendChild(rp); }
     box.appendChild(head);
     if (t.replyToHandle) box.appendChild(el('div', 'xtv-reply-to', esc(W_.replyingTo) + ' <a href="/' + esc(t.replyToHandle) + '">@' + esc(t.replyToHandle) + '</a>'));
-    box.appendChild(el('div', 'xtv-text', renderText(t)));
+    var textEl = el('div', 'xtv-text', renderText(t));
+    box.appendChild(textEl);
+    var tr = translationEl(t, textEl);
+    if (tr) box.appendChild(tr);
     var m = mediaEl(t, ctx);
     if (m) box.appendChild(m);
     if (t.quoted) box.appendChild(quoteEl(t.quoted, ctx));
@@ -1112,6 +1451,18 @@ box-shadow:var(--lift)}\
     var names = sheets.map(function (x) { return x.name; }).filter(Boolean);
     c.textContent = names.length > 1 ? names.join(' › ') : '';
     c.style.display = names.length > 1 ? '' : 'none';
+    syncCloseAll();
+  }
+
+  // One click closes every nested comment drawer. The button sits on the
+  // right of the top bar, before the open-post icon, and only while more
+  // than one drawer is open. The back arrow still closes one level.
+  function syncCloseAll() {
+    var many = sheets.length > 1;
+    for (var i = 0; i < sheets.length; i++) {
+      var b = sheets[i].el.querySelector('.xtv-close-all');
+      if (b) b.hidden = !many;
+    }
   }
 
   function skeleton() {
@@ -1172,6 +1523,10 @@ box-shadow:var(--lift)}\
     var ttl = el('div', 'xtv-ttl', '<h2>' + esc(W_.post) + '</h2>');
     ttl.appendChild(el('div', 'xtv-crumb'));
     bar.appendChild(ttl);
+    var closeAllBtn = button('xtv-ib xtv-close-all', I('close'), W_.closeAll, function () { closeAll(); });
+    closeAllBtn.setAttribute('aria-label', W_.closeAll);
+    closeAllBtn.hidden = true;
+    bar.appendChild(closeAllBtn);
     var open = el('a', 'xtv-ib', ICON.open);
     open.href = '/i/status/' + id;
     open.title = W_.open;
@@ -1339,17 +1694,36 @@ box-shadow:var(--lift)}\
       if (t && t.closest && t.closest('button,a,input,textarea,select,label,[role="button"]')) return;
       var p0 = clientPos(e);
       if (p0 == null) return;
-      drag = { p0: p0, d: 0, fromScroll: !!fromScroll, pid: e.pointerId, moved: false };
-      sheet.setAttribute('data-swiping', '');
-      try { if (e.pointerId != null) sheet.setPointerCapture(e.pointerId); } catch (err) {}
+      // Capturing on pointerdown steals the drag that selects text in the
+      // replies. From the scroll area, wait until the pointer has moved.
+      drag = { p0: p0, x0: e.clientX, y0: e.clientY, d: 0, fromScroll: !!fromScroll, pid: e.pointerId, moved: false, captured: false };
+      if (!fromScroll) {
+        sheet.setAttribute('data-swiping', '');
+        try { if (e.pointerId != null) sheet.setPointerCapture(e.pointerId); drag.captured = true; } catch (err) {}
+      }
     }
     function onMove(e) {
       if (!drag) return;
+      var sel = window.getSelection && window.getSelection();
+      if (sel && !sel.isCollapsed && String(sel).length) {
+        drag = null;
+        sheet.removeAttribute('data-swiping');
+        return;
+      }
       var p = clientPos(e);
       if (p == null) return;
       var raw = p - drag.p0;
       var out = outward(raw);
       if (drag.fromScroll && out < 0) { out = 0; }
+      if (drag.fromScroll && !drag.captured) {
+        var dx = (e.clientX != null ? e.clientX : drag.x0) - drag.x0;
+        var dy = (e.clientY != null ? e.clientY : drag.y0) - drag.y0;
+        // Horizontal drags are text selection. Only a clear downward swipe
+        // starts moving the drawer.
+        if (Math.abs(dx) > Math.abs(dy) || out < 8) return;
+        sheet.setAttribute('data-swiping', '');
+        try { if (drag.pid != null) sheet.setPointerCapture(drag.pid); drag.captured = true; } catch (err) {}
+      }
       drag.d = out;
       drag.moved = drag.moved || Math.abs(out) > 4;
       var off = dragOffset(out);
@@ -1398,13 +1772,26 @@ box-shadow:var(--lift)}\
     sheet.addEventListener('pointercancel', onUp);
   }
 
+  function foldParent(row) {
+    var wrap = el('div', 'xtv-fold folded');
+    var btn = button('xtv-fold-btn', esc(W_.showParent), '', function () {
+      var folded = wrap.classList.toggle('folded');
+      btn.setAttribute('aria-expanded', folded ? 'false' : 'true');
+      btn.textContent = folded ? W_.showParent : W_.hideParent;
+    });
+    btn.setAttribute('aria-expanded', 'false');
+    wrap.appendChild(btn);
+    wrap.appendChild(row);
+    return wrap;
+  }
+
   // fill loads a panel: the post it answers, the post, "Replies", the
   // replies (each with its own 💬 N), and the end mark.
   function fill(s, scroll) {
     var shots = [];
     var ctx = {
       open: function (id) { openSheet(id); },
-      photo: function (url, from) { var i = shots.length; shots.push({ url: url, from: from }); return i; },
+      photo: function (url, from, origin) { var i = shots.length; shots.push({ url: url, from: from, origin: origin || null }); return i; },
       viewer: function (i, thumb) { openViewer(shots, i, thumb); }
     };
     load(s.id).then(function (d) {
@@ -1414,7 +1801,12 @@ box-shadow:var(--lift)}\
       s.name = d.focal.name || '@' + d.focal.handle;
       crumb();
       var parent = d.ancestors[d.ancestors.length - 1];
-      if (parent) scroll.appendChild(rowEl(parent, ctx, false, true, false));
+      if (parent) {
+        var prow = rowEl(parent, ctx, false, true, false);
+        // A reply drawer should open on that reply, not on the post above it.
+        // Keep the earlier post folded until the reader asks for it.
+        scroll.appendChild(foldParent(prow));
+      }
       scroll.appendChild(focalEl(d.focal, ctx));
       var head = el('div', 'xtv-div', esc(W_.repliesHead));
       if (d.focal.replies) head.appendChild(el('span', 'n', esc(num(d.focal.replies))));
@@ -1492,7 +1884,7 @@ box-shadow:var(--lift)}\
   }
   // closeAll fades every level out at once, then runs then.
   function closeAll(then) {
-    if (viewer) { viewer.remove(); viewer = null; }
+    if (viewer) { viewer.remove(); viewer = null; document.removeEventListener('touchmove', onLightTouchMove, { capture: true }); unlockPageScroll(); }
     if (!layer) { if (then) then(); return; }
     var l = layer;
     layer = null;
@@ -1508,83 +1900,226 @@ box-shadow:var(--lift)}\
 
   // ---- photos zoom out of their thumbnail, over the levels ---------------------------
 
-  // From an X timeline/status article: collect photo URLs and open the soft
-  // glass viewer (not X's /photo left+right page). clicked is the photo node
-  // or an a[href*="/photo/"].
+  // Media cells of an X post, in page order. X puts each photo and each
+  // video of a post in its own [data-testid="tweetPhoto"] cell; a video's
+  // cell holds [data-testid="videoPlayer"] and a <video poster>. A video
+  // player outside any tweetPhoto cell counts as a cell of its own.
+  var MEDIA_CELL = '[data-testid="tweetPhoto"], [data-testid="videoPlayer"]';
+  function mediaCellsOf(art) {
+    var nodes = art.querySelectorAll(MEDIA_CELL);
+    var out = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      // A quoted post can be an <article> inside this one. Its media is not
+      // this post's media.
+      if (n.closest('article') !== art) continue;
+      var up = n.parentElement && n.parentElement.closest(MEDIA_CELL);
+      if (up && art.contains(up)) continue;
+      out.push(n);
+    }
+    return out;
+  }
+  function cellIsVideo(cell) {
+    var V = 'video, [data-testid="videoPlayer"], [data-testid="videoComponent"]';
+    return !!(cell.matches(V) || cell.querySelector(V));
+  }
+  function bgImageOf(node) {
+    var st = (node && node.getAttribute && node.getAttribute('style')) || '';
+    var m = /background-image:\s*url\((['"]?)([^'")]+)\1\)/i.exec(st);
+    return m ? m[2] : '';
+  }
+  function usableImageUrl(url) {
+    var u = mediaUrlOf(url || '');
+    return u && !/^blob:/i.test(u) ? u : '';
+  }
+  // cellPoster is the still image of a cell: the photo, or a video's poster.
+  function cellPoster(cell) {
+    var v = cell.querySelector('video');
+    var u = v && usableImageUrl(v.getAttribute('poster') || v.poster || '');
+    if (u) return u;
+    var imgs = cell.querySelectorAll('img');
+    for (var i = 0; i < imgs.length; i++) {
+      u = usableImageUrl(imgs[i].currentSrc || imgs[i].getAttribute('src') || '');
+      if (u) return u;
+    }
+    u = usableImageUrl(bgImageOf(cell));
+    if (u) return u;
+    var bgs = cell.querySelectorAll('[style*="background-image"]');
+    for (i = 0; i < bgs.length; i++) {
+      u = usableImageUrl(bgImageOf(bgs[i]));
+      if (u) return u;
+    }
+    return '';
+  }
+  function cellVideoFile(cell) {
+    var v = cell.querySelector('video');
+    if (!v) return '';
+    var src = v.currentSrc || v.getAttribute('src') || '';
+    if (isFileVideoUrl(src)) return src;
+    var ss = v.querySelectorAll('source');
+    for (var i = 0; i < ss.length; i++) {
+      src = ss[i].getAttribute('src') || '';
+      if (isFileVideoUrl(src) && /\.mp4(\?|$)/i.test(src)) return src;
+    }
+    return '';
+  }
+
+  // videoFromReact reads a playable file off the video cell's React props.
+  // Timeline video elements use blob: MSE, but the props often still hold
+  // video_info.variants with an mp4.
+  function videoFromReact(cell) {
+    var node = cell;
+    var hops = 0;
+    while (node && hops < 6) {
+      var keys = Object.keys(node);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (k.indexOf('__reactProps$') !== 0 && k.indexOf('__reactFiber$') !== 0) continue;
+        var found = videoInObject(node[k], 0, []);
+        if (found) return found;
+      }
+      node = node.parentElement;
+      hops++;
+    }
+    return '';
+  }
+  function videoInObject(o, depth, seen) {
+    if (!o || typeof o !== 'object' || depth > 6) return '';
+    if (seen.indexOf(o) >= 0) return '';
+    seen.push(o);
+    if (o.video_info && o.video_info.variants) {
+      var u = bestVideo(o);
+      if (isFileVideoUrl(u)) return u;
+    }
+    var keys = Object.keys(o);
+    for (var i = 0; i < keys.length && i < 40; i++) {
+      var k = keys[i];
+      if (k === 'return' || k === 'child' || k === 'sibling' || k === 'stateNode' || k === 'alternate' || k === '_owner' || k === 'ref') continue;
+      var v = o[k];
+      if (v && typeof v === 'object') {
+        var found = videoInObject(v, depth + 1, seen);
+        if (found) return found;
+      }
+    }
+    return '';
+  }
+
+  // tweetIn finds a post by id in a parsed TweetDetail answer.
+  function tweetIn(d, id) {
+    if (!d) return null;
+    var all = [];
+    if (d.focal) all.push(d.focal);
+    (d.ancestors || []).forEach(function (t) { all.push(t); });
+    (d.threads || []).forEach(function (th) { th.forEach(function (t) { all.push(t); }); });
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].id === id) return all[i];
+      if (all[i].quoted && all[i].quoted.id === id) return all[i].quoted;
+    }
+    return null;
+  }
+  // videoForShot picks the playable URL of a video shot from the post's
+  // media list: by the poster / thumbnail id, else by its position when
+  // the DOM and the API list the same number of media.
+  function videoForShot(media, shot, index, sameCount) {
+    var stem = mediaStemOf(shot.url);
+    var i;
+    if (stem) {
+      for (i = 0; i < media.length; i++) {
+        if (media[i].video && mediaStemOf(media[i].url) === stem) return media[i].video;
+      }
+    }
+    if (sameCount && media[index] && media[index].video) return media[index].video;
+    return '';
+  }
+
+  // From an X timeline/status article: collect the post's media (photos and
+  // videos, in page order) and open the soft glass viewer on the one that
+  // was clicked (not X's /photo or /video page). clicked is the media cell
+  // or an a[href*="/photo/"] / a[href*="/video/"].
   function openPhotosFromArticle(art, clicked) {
     if (!art) return false;
     var id = articleStatus(art);
+    var cells = mediaCellsOf(art);
     var shots = [];
-    var thumb = null;
-    var at = 0;
-    var nodes = art.querySelectorAll('[data-testid="tweetPhoto"] img');
-    var i, n, url, href, link, si;
-    for (i = 0; i < nodes.length; i++) {
-      n = nodes[i];
-      url = mediaUrlOf(n.currentSrc || n.src || '');
-      if (!url || url.indexOf('blob:') === 0) continue;
-      shots.push({ url: url, from: id });
-    }
-    if (!shots.length) {
-      n = (clicked && clicked.tagName === 'IMG') ? clicked : (clicked && clicked.querySelector && clicked.querySelector('img'));
-      url = n && mediaUrlOf(n.currentSrc || n.src || '');
-      if (url && url.indexOf('blob:') !== 0) {
-        shots.push({ url: url, from: id });
-        thumb = n;
+    cells.forEach(function (cell) {
+      var video = cellIsVideo(cell);
+      var file = video ? cellVideoFile(cell) : '';
+      if (video && !file) {
+        try { file = videoFromReact(cell); } catch (e) { file = ''; }
       }
+      shots.push({ url: cellPoster(cell), from: id, video: file, isVideo: video, origin: cell.querySelector('img') || cell.querySelector('video') || cell });
+    });
+    if (!shots.length) {
+      var n = (clicked && clicked.tagName === 'IMG') ? clicked : (clicked && clicked.querySelector && clicked.querySelector('img'));
+      var one = n && usableImageUrl(n.currentSrc || n.src || '');
+      if (one) shots.push({ url: one, from: id, video: '', isVideo: false });
     }
     if (!shots.length) return false;
-    link = clicked && clicked.closest ? clicked.closest('a[href*="/photo/"]') : null;
-    href = (link && link.getAttribute('href')) || '';
-    if (!href && clicked && clicked.getAttribute) href = clicked.getAttribute('href') || '';
-    at = photoIndexFromHref(href);
-    if (at >= shots.length) at = 0;
-    if (clicked) {
-      thumb = (clicked.tagName === 'IMG' ? clicked : null) || (clicked.querySelector && clicked.querySelector('img')) || (nodes[at] || null);
-    } else {
-      thumb = nodes[at] || null;
-    }
-    if (!href && thumb) {
-      si = 0;
-      for (i = 0; i < nodes.length; i++) {
-        url = mediaUrlOf(nodes[i].currentSrc || nodes[i].src || '');
-        if (!url || url.indexOf('blob:') === 0) continue;
-        if (nodes[i] === thumb || (thumb.contains && (nodes[i].contains(thumb) || thumb.contains(nodes[i])))) {
-          at = si;
-          break;
-        }
-        si++;
+    // Which cell was clicked: by the DOM first, then by the /photo/N or
+    // /video/N link.
+    var at = -1;
+    var cell = clicked && clicked.closest ? clicked.closest(MEDIA_CELL) : null;
+    if (cell) {
+      for (var i = 0; i < cells.length; i++) {
+        // cells are the outermost media cells, so the clicked cell is one of
+        // them or sits inside one of them.
+        if (cells[i] === cell || cells[i].contains(cell)) { at = i; break; }
       }
     }
+    var link = clicked && clicked.closest ? clicked.closest('a[href*="/photo/"], a[href*="/video/"]') : null;
+    var href = (link && link.getAttribute('href')) || '';
+    if (!href && clicked && clicked.getAttribute) href = clicked.getAttribute('href') || '';
+    if (at < 0) at = mediaIndexFromHref(href);
+    if (at < 0 || at >= shots.length) at = 0;
+    var thumb = null;
+    var tc = cells[at] || cell;
+    if (tc) thumb = tc.querySelector('img') || tc.querySelector('video') || tc;
+    if (clicked && clicked.tagName === 'IMG') thumb = clicked;
     ensureStyle();
     openViewer(shots, at, thumb);
+    if (id && shots.some(function (sh) { return sh.isVideo && !sh.video; }) && (tpl || cache[id])) {
+      load(id).then(function (d) {
+        var t = tweetIn(d, id);
+        if (!t || !t.media || !t.media.length) return;
+        var same = t.media.length === shots.length;
+        shots.forEach(function (sh, k) {
+          if (!sh.isVideo || sh.video) return;
+          var v = videoForShot(t.media, sh, k, same);
+          if (v && isFileVideoUrl(v)) sh.video = v;
+          if (!sh.url && same && t.media[k] && t.media[k].url) sh.url = mediaUrlOf(t.media[k].url);
+        });
+        if (viewer && viewer.refresh) viewer.refresh();
+      }, function () {});
+    }
     return true;
   }
 
   var lightScrollY = 0, lightScrollLocked = false;
+  // Do not restyle html/body. position:fixed on body shifts the page behind
+  // the viewer. Block the scroll gestures instead, and snap back if the
+  // page still moves (scrollbar drag).
+  function onLightWheelBlock(e) {
+    if (!lightScrollLocked) return;
+    if (viewer && viewer.contains(e.target)) return;
+    if (e.cancelable) e.preventDefault();
+  }
+  function onLightScrollSnap() {
+    if (!lightScrollLocked) return;
+    var y = window.scrollY || window.pageYOffset || 0;
+    if (y !== lightScrollY) window.scrollTo(0, lightScrollY);
+  }
   function lockPageScroll() {
     if (lightScrollLocked) return;
     lightScrollLocked = true;
     lightScrollY = window.scrollY || window.pageYOffset || 0;
-    document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
-    document.body.style.position = 'fixed';
-    document.body.style.top = '-' + lightScrollY + 'px';
-    document.body.style.left = '0';
-    document.body.style.right = '0';
-    document.body.style.width = '100%';
+    document.addEventListener('wheel', onLightWheelBlock, { capture: true, passive: false });
+    window.addEventListener('scroll', onLightScrollSnap, { capture: true });
   }
   function unlockPageScroll() {
     if (!lightScrollLocked) return;
     lightScrollLocked = false;
-    document.documentElement.style.overflow = '';
-    document.body.style.overflow = '';
-    document.body.style.position = '';
-    document.body.style.top = '';
-    document.body.style.left = '';
-    document.body.style.right = '';
-    document.body.style.width = '';
-    window.scrollTo(0, lightScrollY);
+    document.removeEventListener('wheel', onLightWheelBlock, { capture: true });
+    window.removeEventListener('scroll', onLightScrollSnap, { capture: true });
   }
   function onLightTouchMove(e) {
     if (!viewer) return;
@@ -1596,9 +2131,22 @@ box-shadow:var(--lift)}\
     var v = viewer;
     viewer = null;
     document.removeEventListener('touchmove', onLightTouchMove, { capture: true });
-    unlockPageScroll();
-    if (!v) return;
-    anim(v, [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT }).finished.then(function () { v.remove(); });
+    if (!v) { unlockPageScroll(); return; }
+    // Pausing a <video> can blank its frame in WebKit, and video-ready hides
+    // the poster. Put the poster back before pausing, or the close is a black screen.
+    if (v.restorePoster) v.restorePoster();
+    if (v.stopMedia) v.stopMedia();
+    if (v.cleanup) v.cleanup();
+    v.style.pointerEvents = 'none';
+    var finish = function () {
+      unlockPageScroll();
+      if (v.parentNode) v.remove();
+    };
+    // Reverse of the open: the picture shrinks back to its thumbnail while
+    // the glass backdrop clears. A plain opacity fade on the lightbox is
+    // easy to miss, and Safari keeps backdrop-filter painted until removal.
+    if (v.animateClose) v.animateClose().then(finish, finish);
+    else anim(v, [{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: EASE_OUT }).finished.then(finish);
   }
 
   function openViewer(shots, at, thumb) {
@@ -1608,14 +2156,37 @@ box-shadow:var(--lift)}\
     var img = document.createElement('img');
     img.alt = W_.photo;
     stage.appendChild(img);
+    var vid = document.createElement('video');
+    // No native controls: Safari draws them on an empty box before the
+    // first frame, and its bar can be missing. Our own bar (.vbar) below.
+    vid.controls = false;
+    vid.removeAttribute('controls');
+    vid.playsInline = true;
+    vid.setAttribute('playsinline', '');
+    vid.preload = 'auto';
+    vid.style.display = 'none';
+    stage.appendChild(vid);
     box.appendChild(stage);
+    box.stopMedia = function () { try { vid.pause(); } catch (e) {} };
+    box.restorePoster = function () {
+      img.style.transition = 'none';
+      vid.style.transition = 'none';
+      stage.classList.remove('video-ready');
+      vid.controls = false;
+      vid.style.opacity = '0';
+      vid.style.visibility = 'hidden';
+      img.style.opacity = '1';
+      img.style.display = '';
+    };
     box.appendChild(button('lb x', I('close'), W_.close, closeViewer));
+    var topLeft = el('div', 'tl');
+    box.appendChild(topLeft);
     var ct = el('div', 'ct');
     var many = shots.length > 1;
     var rail = null, thumbs = [];
     if (many) {
       box.classList.add('has-rail');
-      box.appendChild(ct);
+      topLeft.appendChild(ct);
       box.appendChild(button('lb p', ICON.prev, '', function () { go(-1); }));
       box.appendChild(button('lb nx', ICON.next, '', function () { go(1); }));
       rail = el('div', 'rail');
@@ -1631,6 +2202,7 @@ box-shadow:var(--lift)}\
         tip.loading = 'lazy';
         tip.src = sized(shot.url, 'thumb');
         th.appendChild(tip);
+        if (shot.isVideo || shot.video) th.classList.add('vid');
         th.addEventListener('click', function (e) {
           e.stopPropagation();
           if (i === at) return;
@@ -1648,26 +2220,169 @@ box-shadow:var(--lift)}\
     });
     box.appendChild(goBtn);
 
-    var scale = 1, tx = 0, ty = 0, minScale = 1, maxScale = 4;
-    function applyZoom() {
-      img.style.transform = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
-      if (scale > 1.01) stage.classList.add('zoomed'); else stage.classList.remove('zoomed');
+    // Zoom controls: visible - / % / + for photos and videos.
+    var ZI = {
+      in: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M11 8v6M8 11h6"/></svg>',
+      out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5M8 11h6"/></svg>'
+    };
+    var zoomBar = el('div', 'zoom');
+    var zoomOutBtn = button('', ZI.out, W_.zoomOut, function () { stepZoom(1 / 1.4); });
+    var zoomLabel = button('zl', '100%', W_.zoomReset, function () { resetZoom(); });
+    var zoomInBtn = button('', ZI.in, W_.zoomIn, function () { stepZoom(1.4); });
+    [zoomOutBtn, zoomLabel, zoomInBtn].forEach(function (b) { b.setAttribute('aria-label', b.title); zoomBar.appendChild(b); });
+    topLeft.appendChild(zoomBar);
+
+    // Video control bar: play/pause, scrubber, time, mute, volume. Always
+    // there for a video, so playback never depends on native controls.
+    var VI = {
+      play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
+      pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>',
+      vol: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>',
+      muted: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>'
+    };
+    var vbar = el('div', 'vbar');
+    vbar.hidden = true;
+    var playBtn = button('', VI.play, W_.play, function () {
+      if (vid.paused || vid.ended) { var p = vid.play(); if (p && p.catch) p.catch(function () {}); }
+      else vid.pause();
+    });
+    var curT = el('span', 'vt', '0:00');
+    var seek = document.createElement('input');
+    seek.type = 'range'; seek.min = '0'; seek.max = '1000'; seek.step = '1'; seek.value = '0';
+    seek.className = 'vseek';
+    seek.setAttribute('aria-label', W_.seek);
+    var durT = el('span', 'vt vtime-d', '0:00');
+    var muteBtn = button('', VI.vol, W_.mute, function () {
+      vid.muted = !vid.muted;
+      if (!vid.muted && vid.volume === 0) vid.volume = 1;
+      syncVbar();
+    });
+    var vol = document.createElement('input');
+    vol.type = 'range'; vol.min = '0'; vol.max = '1'; vol.step = '0.02'; vol.value = '1';
+    vol.className = 'vvol';
+    vol.setAttribute('aria-label', W_.volume);
+    var vgroup = el('div', 'vgroup');
+    vgroup.appendChild(muteBtn);
+    vgroup.appendChild(vol);
+    [playBtn, curT, seek, durT, vgroup].forEach(function (n) { vbar.appendChild(n); });
+    box.appendChild(vbar);
+    function fmtTime(x) {
+      if (!isFinite(x) || x < 0) x = 0;
+      x = Math.floor(x);
+      var h = Math.floor(x / 3600), m = Math.floor((x % 3600) / 60), s = x % 60;
+      return (h ? h + ':' + (m < 10 ? '0' : '') : '') + m + ':' + (s < 10 ? '0' : '') + s;
     }
-    function resetZoom() {
+    var seeking = false;
+    function syncVbar() {
+      var playing = !vid.paused && !vid.ended;
+      playBtn.innerHTML = playing ? VI.pause : VI.play;
+      playBtn.title = playing ? W_.pause : W_.play;
+      playBtn.setAttribute('aria-label', playBtn.title);
+      var d = vid.duration, c = vid.currentTime;
+      if (!seeking) {
+        var pct = d > 0 && isFinite(d) ? Math.min(1000, Math.round(c / d * 1000)) : 0;
+        seek.value = String(pct);
+        seek.style.setProperty('--p', (pct / 10) + '%');
+      }
+      curT.textContent = fmtTime(c);
+      durT.textContent = fmtTime(d);
+      var muted = vid.muted || vid.volume === 0;
+      muteBtn.innerHTML = muted ? VI.muted : VI.vol;
+      muteBtn.title = muted ? W_.unmute : W_.mute;
+      muteBtn.setAttribute('aria-label', muteBtn.title);
+      var v = muted ? 0 : vid.volume;
+      vol.value = String(v);
+      vol.style.setProperty('--p', (v * 100) + '%');
+    }
+    seek.addEventListener('input', function () {
+      seeking = true;
+      var d = vid.duration;
+      var pct = +seek.value / 1000;
+      seek.style.setProperty('--p', (pct * 100) + '%');
+      if (d > 0 && isFinite(d)) { try { vid.currentTime = pct * d; } catch (e) {} }
+      curT.textContent = fmtTime(vid.currentTime);
+    });
+    function endSeek() { seeking = false; syncVbar(); }
+    seek.addEventListener('change', endSeek);
+    seek.addEventListener('pointerup', endSeek);
+    vol.addEventListener('input', function () {
+      vid.volume = Math.max(0, Math.min(1, +vol.value));
+      vid.muted = vid.volume === 0;
+      syncVbar();
+    });
+    ['play', 'pause', 'ended', 'timeupdate', 'durationchange', 'loadedmetadata', 'volumechange'].forEach(function (ev) {
+      vid.addEventListener(ev, syncVbar);
+    });
+    // Put the bar at the bottom of the picture, inside it. Zoom and pan
+    // move the picture, so use its unscaled box: the bar stays put and is
+    // never scaled. It stays above the thumbnail rail.
+    function placeVbar() {
+      if (vbar.hidden) return;
+      var media = (stage.classList.contains('video-ready') && vid.style.display !== 'none' && vid.clientHeight) ? vid : img;
+      var br = box.getBoundingClientRect();
+      var sr = stage.getBoundingClientRect();
+      // Unscaled layout box. Zoom and pan must not move the control bar,
+      // and the bar sits in the gap under the picture, not on top of it.
+      var picBottom = sr.top + sr.height / 2 + media.clientHeight / 2;
+      var picLeft = sr.left + sr.width / 2 - media.clientWidth / 2;
+      var picRight = sr.left + sr.width / 2 + media.clientWidth / 2;
+      var gapTop = picBottom + 8;
+      var gapBottom = br.bottom - 10;
+      if (rail) gapBottom = Math.min(gapBottom, rail.getBoundingClientRect().top - 10);
+      var barH = vbar.offsetHeight || 46;
+      var avail = gapBottom - gapTop;
+      var barTop;
+      if (avail >= barH) barTop = gapTop + (avail - barH) / 2;
+      else barTop = gapBottom - barH;
+      var b = br.bottom - (barTop + barH);
+      vbar.style.bottom = Math.max(8, b) + 'px';
+      var visW = Math.min(picRight, sr.right) - Math.max(picLeft, sr.left);
+      var w = Math.min(560, Math.max(220, visW - 24));
+      vbar.style.width = w + 'px';
+      var centre = (Math.max(picLeft, sr.left) + Math.min(picRight, sr.right)) / 2 - br.left;
+      vbar.style.left = centre + 'px';
+    }
+
+    var scale = 1, tx = 0, ty = 0, minScale = 0.25, maxScale = 4;
+    function zoomTargets() { return [img, vid]; }
+    function applyZoom() {
+      var tf = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
+      img.style.transform = tf;
+      vid.style.transform = tf;
+      if (scale > 1.01) stage.classList.add('zoomed'); else stage.classList.remove('zoomed');
+      zoomLabel.textContent = Math.round(scale * 100) + '%';
+      placeVbar();
+    }
+    var zoomAnimTimer = 0;
+    function armZoomTransition() {
+      var tr = 'transform .28s cubic-bezier(.32,.72,0,1)';
+      img.style.transition = tr;
+      vid.style.transition = tr;
+      if (zoomAnimTimer) clearTimeout(zoomAnimTimer);
+      zoomAnimTimer = setTimeout(function () {
+        img.style.transition = '';
+        vid.style.transition = '';
+        zoomAnimTimer = 0;
+      }, 320);
+    }
+    function resetZoom(animate) {
       scale = 1; tx = 0; ty = 0;
-      img.style.transition = 'transform .28s cubic-bezier(.32,.72,0,1)';
+      if (animate !== false) armZoomTransition();
       applyZoom();
-      setTimeout(function () { img.style.transition = ''; }, 300);
+    }
+    function stepZoom(k) {
+      zoomAt(scale * k, null, null, true);
     }
     function clampPan() {
       if (scale <= 1) { tx = 0; ty = 0; return; }
       var sw = stage.clientWidth, sh = stage.clientHeight;
-      var iw = img.clientWidth * scale, ih = img.clientHeight * scale;
+      var media = (stage.classList.contains('is-video') && vid.clientWidth) ? vid : img;
+      var iw = media.clientWidth * scale, ih = media.clientHeight * scale;
       var maxX = Math.max(0, (iw - sw) / 2), maxY = Math.max(0, (ih - sh) / 2);
       tx = Math.max(-maxX, Math.min(maxX, tx));
       ty = Math.max(-maxY, Math.min(maxY, ty));
     }
-    function zoomAt(next, cx, cy) {
+    function zoomAt(next, cx, cy, animate) {
       var rect = stage.getBoundingClientRect();
       var px = (cx != null ? cx : rect.left + rect.width / 2) - rect.left - rect.width / 2;
       var py = (cy != null ? cy : rect.top + rect.height / 2) - rect.top - rect.height / 2;
@@ -1678,27 +2393,55 @@ box-shadow:var(--lift)}\
       tx = px - (px - tx) * k;
       ty = py - (py - ty) * k;
       clampPan();
+      if (animate) armZoomTransition();
+      else {
+        if (zoomAnimTimer) { clearTimeout(zoomAnimTimer); zoomAnimTimer = 0; }
+        img.style.transition = 'none';
+        vid.style.transition = 'none';
+      }
       applyZoom();
     }
 
+    function videoShown() { return stage.classList.contains('is-video'); }
+    box.addEventListener('wheel', function (e) {
+      if (stage.contains(e.target)) return;
+      e.preventDefault();
+    }, { passive: false });
+    // Wheel zooms photos and videos. A trackpad pinch arrives as a wheel
+    // event with ctrlKey, with small deltas: scale smoothly by exp(-dy).
     stage.addEventListener('wheel', function (e) {
       e.preventDefault();
       e.stopPropagation();
-      zoomAt(scale * (e.deltaY > 0 ? 0.9 : 1.12), e.clientX, e.clientY);
+      var dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 16; else if (e.deltaMode === 2) dy *= 400;
+      var k = e.ctrlKey ? Math.exp(-dy * 0.01) : (dy > 0 ? 0.9 : dy < 0 ? 1.12 : 1);
+      zoomAt(scale * k, e.clientX, e.clientY);
+    }, { passive: false });
+    // Safari on the Mac sends a trackpad pinch as gesture events.
+    var gestureScale = 1;
+    stage.addEventListener('gesturestart', function (e) {
+      e.preventDefault();
+      gestureScale = scale;
+    }, { passive: false });
+    stage.addEventListener('gesturechange', function (e) {
+      e.preventDefault();
+      zoomAt(gestureScale * (e.scale || 1), e.clientX, e.clientY);
     }, { passive: false });
 
     var lastTap = 0;
     stage.addEventListener('dblclick', function (e) {
       e.preventDefault();
-      if (scale > 1.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY);
+      cancelCleanToggle();
+      if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY, true);
     });
     stage.addEventListener('touchend', function (e) {
       if (e.changedTouches.length !== 1 || e.touches.length) return;
       var now = Date.now();
       if (now - lastTap < 280) {
         e.preventDefault();
+        cancelCleanToggle();
         var t = e.changedTouches[0];
-        if (scale > 1.05) resetZoom(); else zoomAt(2.4, t.clientX, t.clientY);
+        if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, t.clientX, t.clientY, true);
         lastTap = 0;
       } else lastTap = now;
     });
@@ -1749,6 +2492,31 @@ box-shadow:var(--lift)}\
     stage.addEventListener('pointerup', endPointer);
     stage.addEventListener('pointercancel', endPointer);
 
+    // Single click on the picture hides every viewer control, so only the
+    // image is left. Click again to bring the controls back. Wait a moment
+    // so a double-click can zoom instead of toggling this mode twice.
+    var cleanTimer = 0;
+    var tapX = 0, tapY = 0, tapMoved = false;
+    function cancelCleanToggle() {
+      if (cleanTimer) { clearTimeout(cleanTimer); cleanTimer = 0; }
+    }
+    stage.addEventListener('pointerdown', function (e) {
+      if (e.button != null && e.button !== 0) return;
+      tapX = e.clientX; tapY = e.clientY; tapMoved = false;
+    });
+    stage.addEventListener('pointermove', function (e) {
+      if (Math.abs(e.clientX - tapX) > 8 || Math.abs(e.clientY - tapY) > 8) tapMoved = true;
+    });
+    stage.addEventListener('pointerup', function (e) {
+      if (e.button != null && e.button !== 0) return;
+      if (tapMoved || pointers.size > 0) return;
+      cancelCleanToggle();
+      cleanTimer = setTimeout(function () {
+        cleanTimer = 0;
+        box.classList.toggle('xtv-clean');
+      }, 280);
+    });
+
     box.addEventListener('mousedown', function (e) {
       if (e.target === box && scale <= 1.01) closeViewer();
     });
@@ -1760,27 +2528,111 @@ box-shadow:var(--lift)}\
         if (i === at) thumbs[i].classList.add('on'); else thumbs[i].classList.remove('on');
       }
       var on = thumbs[at];
-      if (on && on.scrollIntoView) {
-        try {
-          on.scrollIntoView({
-            inline: 'center', block: 'nearest',
-            behavior: (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) ? 'auto' : 'smooth'
-          });
-        } catch (err) { on.scrollIntoView(false); }
+      // Scroll only the rail. scrollIntoView() also scrolls ancestors, and
+      // with the page locked (body fixed) that could move the page under it.
+      if (on && rail.scrollTo) {
+        var left = on.offsetLeft - (rail.clientWidth - on.offsetWidth) / 2;
+        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        try { rail.scrollTo({ left: Math.max(0, left), behavior: reduce ? 'auto' : 'smooth' }); } catch (err) { rail.scrollLeft = Math.max(0, left); }
       }
     }
+    var shownIndex = -1;
+    function playVideo() {
+      var p = vid.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+    function fitVideoToPoster() {
+      var w = img.clientWidth, h = img.clientHeight;
+      if (!w || !h) return;
+      vid.style.width = w + 'px';
+      vid.style.height = h + 'px';
+    }
+    img.addEventListener('load', function () { fitVideoToPoster(); placeVbar(); });
+    window.addEventListener('resize', placeVbar);
+    box.cleanup = function () { window.removeEventListener('resize', placeVbar); };
+    vid.addEventListener('loadedmetadata', placeVbar);
+    function markVideoReady() {
+      if (!stage.classList.contains('is-video')) return;
+      if (vid.readyState < 2) return; // HAVE_CURRENT_DATA: a frame is decoded
+      fitVideoToPoster();
+      stage.classList.add('video-ready');
+      vid.controls = false;
+      placeVbar();
+    }
+    vid.addEventListener('loadeddata', markVideoReady);
+    vid.addEventListener('playing', markVideoReady);
+    function showVideo(shot) {
+      // Keep the poster <img> visible. A <video> has no size until its
+      // metadata arrives, and Safari draws its controls on that empty box.
+      img.style.display = '';
+      img.style.opacity = '';
+      if (shot.url) img.src = sized(shot.url, 'large');
+      vid.style.display = '';
+      stage.classList.add('is-video');
+      stage.classList.remove('video-ready');
+      vid.controls = false;
+      fitVideoToPoster();
+      vid.poster = shot.url ? sized(shot.url, 'large') : '';
+      if (shot.video) {
+        if (vid.getAttribute('src') !== shot.video) {
+          vid.src = shot.video;
+          playVideo();
+        } else {
+          markVideoReady();
+        }
+      } else if (vid.getAttribute('src')) {
+        // Another video was playing. Drop it so this poster is what shows.
+        try { vid.pause(); } catch (e) {}
+        vid.removeAttribute('src');
+        vid.load();
+      }
+    }
+    // refresh: the video URL of a shot arrived from TweetDetail after open.
+    box.refresh = function () {
+      var shot = shots[at];
+      if (shot && (shot.isVideo || shot.video) && shot.video && vid.getAttribute('src') !== shot.video) {
+        vid.src = shot.video;
+        playVideo();
+      }
+      if (shot && shot.url && (shot.isVideo || shot.video) && !vid.poster) vid.poster = sized(shot.url, 'large');
+      if (shot && shot.url && (shot.isVideo || shot.video) && !img.getAttribute('src')) img.src = sized(shot.url, 'large');
+      if (shot && shot.url && rail) {
+        for (var k = 0; k < thumbs.length; k++) {
+          var tip = thumbs[k].querySelector('img');
+          if (tip && !tip.getAttribute('src') && shots[k].url) tip.src = sized(shots[k].url, 'thumb');
+        }
+      }
+    };
     function showAt(i, dir) {
       at = ((i % shots.length) + shots.length) % shots.length;
-      var next = sized(shots[at].url, 'large');
-      resetZoom();
+      var shot = shots[at];
+      var changed = at !== shownIndex;
+      shownIndex = at;
+      var next = sized(shot.url, 'large');
+      resetZoom(false);
       if (!first) {
         var dx = (dir || 0) > 0 ? 24 : (dir || 0) < 0 ? -24 : 0;
         anim(img, [{ opacity: 0.3, transform: dx ? ('translateX(' + dx + 'px)') : 'scale(.98)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE }).finished.then(function () { applyZoom(); });
       }
-      img.src = next;
+      if (shot.isVideo || shot.video) {
+        if (changed || vid.style.display === 'none') showVideo(shot);
+      } else {
+        try { vid.pause(); } catch (e) {}
+        vid.style.display = 'none';
+        vid.controls = false;
+        img.style.display = '';
+        img.style.opacity = '';
+        stage.classList.remove('is-video');
+        stage.classList.remove('video-ready');
+        img.src = next;
+      }
       if (many) ct.textContent = (at + 1) + ' / ' + shots.length;
       goBtn.style.display = pageArticle(shots[at].from) ? '' : 'none';
       syncRail();
+      vbar.hidden = !(shot.isVideo || shot.video);
+      box.classList.toggle('xtv-vbelow', !vbar.hidden);
+      syncVbar();
+      placeVbar();
     }
     function go(d) { showAt(at + d, d); }
     showAt(at, 0);
@@ -1790,20 +2642,80 @@ box-shadow:var(--lift)}\
     document.addEventListener('touchmove', onLightTouchMove, { capture: true, passive: false });
     document.body.appendChild(box);
     viewer = box;
-    anim(box, [{ backgroundColor: 'rgba(6,8,12,0)' }, { backgroundColor: 'rgba(6,8,12,.42)' }], { duration: 280, easing: EASE });
+    box.animateClose = function () {
+      // The stage is the full lightbox, so measure the picture itself.
+      // Let the picture leave the stage: the stage clips its children.
+      stage.style.overflow = 'visible';
+      img.style.transition = 'none';
+      vid.style.transition = 'none';
+      var visual = (stage.classList.contains('video-ready') && vid.style.display !== 'none') ? vid : img;
+      var shot = shots[at];
+      var origin = (shot && shot.origin) || thumb;
+      var from = visual.getBoundingClientRect();
+      var to = onScreen(origin);
+      var jobs = [];
+      // The blur lives on ::before. Fade that layer's opacity, the way Glance
+      // clears the page behind its card: a critically damped spring, about
+      // 233 ms. Do not animate backdrop-filter itself; WebKit can paint that
+      // as a solid black sheet.
+      box.classList.remove('xtv-shade-on');
+      box.classList.add('xtv-closing');
+      // Fade the controls with the closing class. A Web Animations fade
+      // without fill:forwards snaps back to opacity 1 when it ends, and the
+      // CSS opacity transition then plays that snap, so the controls flash
+      // and stay on the page until the lightbox is removed.
+      var chrome = box.querySelectorAll('.lb, .tl, .ct, .go, .rail, .vbar, .zoom');
+      for (var c = 0; c < chrome.length; c++) chrome[c].style.opacity = '0';
+      var startTf = getComputedStyle(visual).transform;
+      if (!startTf || startTf === 'none') startTf = 'none';
+      var pieces = [img, vid];
+      if (to && from.width && from.height) {
+        var zoom = scale > 1 ? scale : 1;
+        var sx = (to.width / from.width) * zoom, sy = (to.height / from.height) * zoom;
+        var dx = to.left + to.width / 2 - (from.left + from.width / 2);
+        var dy = to.top + to.height / 2 - (from.top + from.height / 2);
+        var endTf = 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')';
+        for (var p = 0; p < pieces.length; p++) {
+          var piece = pieces[p];
+          if (piece.style.display === 'none') continue;
+          // Keep the picture opaque while it flies back to the thumbnail.
+          // Fading it out leaves only the dark backdrop.
+          jobs.push(anim(piece, [
+            { transform: startTf },
+            { transform: endTf }
+          ], { duration: 350, easing: GLANCE_OUT }).finished);
+        }
+      } else {
+        for (var q = 0; q < pieces.length; q++) {
+          var bit = pieces[q];
+          if (bit.style.display === 'none') continue;
+          jobs.push(anim(bit, [
+            { opacity: getComputedStyle(bit).opacity, transform: startTf },
+            { opacity: 0, transform: startTf === 'none' ? 'scale(.96)' : startTf + ' scale(.96)' }
+          ], { duration: 240, easing: EASE_OUT }).finished);
+        }
+      }
+      return Promise.all(jobs);
+    };
+    // Glance opens its backdrop on a 350 ms spring with a little bounce.
+    if (RM) box.classList.add('xtv-shade-on');
+    else requestAnimationFrame(function () {
+      requestAnimationFrame(function () { box.classList.add('xtv-shade-on'); });
+    });
     var from = onScreen(thumb);
+    var shownEl = img;
     var zoomIn = function () {
-      var to = img.getBoundingClientRect();
+      var to = shownEl.getBoundingClientRect();
       if (!from || !to.width) {
-        anim(img, [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE });
+        anim(shownEl, [{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 240, easing: EASE });
         return;
       }
       var sx = from.width / to.width, sy = from.height / to.height;
       var dx = from.left + from.width / 2 - (to.left + to.width / 2);
       var dy = from.top + from.height / 2 - (to.top + to.height / 2);
-      anim(img, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '20px' }], { duration: 320, easing: EASE });
+      anim(shownEl, [{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')', borderRadius: '16px' }, { transform: 'none', borderRadius: '20px' }], { duration: 320, easing: EASE });
     };
-    if (img.complete && img.naturalWidth) zoomIn(); else img.addEventListener('load', zoomIn, { once: true });
+    if (shownEl !== img || (img.complete && img.naturalWidth)) zoomIn(); else img.addEventListener('load', zoomIn, { once: true });
   }
 
   document.addEventListener('keydown', function (e) {
@@ -1834,11 +2746,14 @@ box-shadow:var(--lift)}\
     if (!id) return;
     // Photos: soft glass viewer from DOM URLs (no TweetDetail tpl needed).
     // meta/ctrl-click filtered above so X's /photo page still works.
-    var photoHit = e.target.closest('[data-testid="tweetPhoto"], a[href*="/photo/"]');
+    var photoHit = e.target.closest('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], a[href*="/photo/"], a[href*="/video/"]');
     if (photoHit) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!openPhotosFromArticle(art, photoHit)) {
+      // A quoted post can be a nested <article>. Open that post's media.
+      var scope = photoHit.closest('article') || art;
+      if (scope !== art && !art.contains(scope)) scope = art;
+      if (!openPhotosFromArticle(scope, photoHit)) {
         if (tpl || cache[id]) openSheet(id, art);
       }
       return;
@@ -1890,10 +2805,66 @@ box-shadow:var(--lift)}\
       if (rb && n) rb.setAttribute('title', W_.showRepliesOf(n));
     }
   }
+  // Timeline ads: X labels them "Ad", "Ad from <site>", or puts twclid on
+  // the link. Fold the post and leave one line the reader can open.
+  var adOpen = {};
+  function isAdLabel(t) {
+    if (!t || t.length > 80) return false;
+    if (t === 'Ad' || t === 'Promoted' || t === '廣告' || t === '推广' || t === '推廣') return true;
+    if (/^Ad from\s+\S/i.test(t)) return true;
+    return false;
+  }
+  function isAdArticle(art) {
+    if (art.querySelector('a[href*="twclid="]')) return true;
+    if (art.closest('[data-testid="placementTracking"]')) return true;
+    var nodes = art.querySelectorAll('span, a, div');
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      if (n.closest('[data-testid="tweetText"]')) continue;
+      if (n.parentElement && n.parentElement.closest('article') !== art) continue;
+      if (n.childElementCount > 3) continue;
+      if (isAdLabel((n.textContent || '').replace(/\s+/g, ' ').trim())) return true;
+    }
+    return false;
+  }
+  function syncAdFold(art) {
+    var id = articleStatus(art) || '';
+    var btn = art.querySelector(':scope > .xtv-ad-toggle');
+    if (!isAdArticle(art)) {
+      if (btn) btn.remove();
+      art.classList.remove('xtv-ad', 'xtv-ad-folded');
+      return;
+    }
+    art.classList.add('xtv-ad');
+    if (!btn) {
+      btn = button('xtv-ad-toggle', '', '', function () {
+        var folded = art.classList.toggle('xtv-ad-folded');
+        var key = articleStatus(art) || '';
+        if (key) adOpen[key] = !folded;
+        btn.textContent = folded ? W_.showAd : W_.hideAd;
+        btn.setAttribute('aria-expanded', folded ? 'false' : 'true');
+      });
+      art.insertBefore(btn, art.firstChild);
+    }
+    var open = !!(id && adOpen[id]);
+    art.classList.toggle('xtv-ad-folded', !open);
+    btn.textContent = open ? W_.hideAd : W_.showAd;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function scanAds() {
+    var arts = document.querySelectorAll(POST);
+    for (var i = 0; i < arts.length; i++) {
+      var art = arts[i];
+      if (layer && layer.root.contains(art)) continue;
+      if (postOf(art) !== art) continue;
+      syncAdFold(art);
+    }
+  }
+
   var pending = 0;
   new MutationObserver(function () {
     if (pending) return;
-    pending = requestAnimationFrame(function () { pending = 0; decorate(); });
+    pending = requestAnimationFrame(function () { pending = 0; decorate(); scanAds(); });
   }).observe(document.documentElement, { childList: true, subtree: true });
   window.addEventListener('popstate', closeAll);
 })();
