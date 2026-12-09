@@ -2,13 +2,23 @@
   "version": 1,
   "scripts": [
     {
+      "name": "化簡為繁",
+      "description": "Convert Simplified Chinese on the page to Traditional (Hong Kong by default) with OpenCC. Skips inputs, code and scripts.",
+      "sites": [
+        "all-sites"
+      ],
+      "url": "https://raw.githubusercontent.com/sinhong2011/mypack-extensions/2cc0b4b18881823518303c15c38018b88e5022af/extensions/jian-to-fan/jian-to-fan.user.js",
+      "sha256": "0e4524878eb6b5fb7ddb66f660a3e72a4cea241e3527bd3861b46f82a76ede1f",
+      "homepage": "https://github.com/sinhong2011/mypack-extensions/tree/main/extensions/jian-to-fan"
+    },
+    {
       "name": "X Thread View",
       "description": "Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.",
       "sites": [
         "x.com",
         "twitter.com"
       ],
-      "url": "https://raw.githubusercontent.com/sinhong2011/mypack-extensions/bf13d09400b1a70f6a3195a0a3f2d9d53e1562bd/extensions/x-thread-view/x-thread-view.user.js",
+      "url": "https://raw.githubusercontent.com/sinhong2011/mypack-extensions/2cc0b4b18881823518303c15c38018b88e5022af/extensions/x-thread-view/x-thread-view.user.js",
       "sha256": "4971db69c48a40e23d5ff865d1f008c9717a699e7c1ca5c15bb8f9de0123d415",
       "homepage": "https://github.com/sinhong2011/mypack-extensions/tree/main/extensions/x-thread-view"
     }
