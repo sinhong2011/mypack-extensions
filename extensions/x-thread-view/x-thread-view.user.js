@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.10
+// @version      0.12.11
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -744,12 +744,14 @@ box-shadow:var(--lift)}\
 .xtv-flash{animation:xtv-flash 1.6s ease-out}\
 .xtv-light{position:fixed;inset:0;z-index:2147483010;background:rgba(6,8,12,.42);-webkit-backdrop-filter:blur(28px) saturate(1.35);backdrop-filter:blur(28px) saturate(1.35);display:flex;align-items:center;justify-content:center;padding:72px 72px 96px;touch-action:none;overscroll-behavior:none}\
 @keyframes xtv-fade{from{opacity:0}to{opacity:1}}\
-.xtv-light .stage{position:relative;z-index:1;flex:1;min-width:0;min-height:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
+.xtv-light .stage{position:relative;z-index:1;flex:1;min-width:0;min-height:0;width:100%;height:100%;display:grid;place-items:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
 .xtv-light .stage.zoomed{cursor:grab}\
 .xtv-light .stage.zoomed.dragging{cursor:grabbing}\
-.xtv-light .stage>video{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);background:#000}\
+.xtv-light .stage>video{grid-area:1/1;max-width:100%;max-height:100%;object-fit:contain;border-radius:20px;background:#000;opacity:0;pointer-events:none;transition:opacity .18s ease}\
 .xtv-light .stage.is-video{cursor:default}\
-.xtv-light .stage>img{max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none}\
+.xtv-light .stage.video-ready>video{opacity:1;pointer-events:auto}\
+.xtv-light .stage>img{grid-area:1/1;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none;position:relative;z-index:1;transition:opacity .18s ease}\
+.xtv-light .stage.video-ready>img{opacity:0}\
 .xtv-light .lb{position:absolute;z-index:5;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:rgba(22,24,28,.62);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,transform .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
 .xtv-light .lb:hover{background:rgba(39,44,48,.78);transform:scale(1.04)}\
 .xtv-light .lb svg{width:20px;height:20px}\
@@ -766,7 +768,7 @@ box-shadow:var(--lift)}\
 .xtv-light .th img{width:100%;height:100%;object-fit:cover;object-position:center;transform:scale(1.04);display:block;pointer-events:none;border-radius:inherit}\
 .xtv-light .th:hover{opacity:.82}\
 .xtv-light .th.on{opacity:1;outline-color:rgba(255,255,255,.88);box-shadow:0 8px 20px rgba(0,0,0,.4)}\
-@media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto}.xtv-light .stage>img{transition:none}}';
+@media (prefers-reduced-motion:reduce){.xtv-light .th,.xtv-light .th.on,.xtv-light .th:hover{transition:none}.xtv-light .rail{scroll-behavior:auto}.xtv-light .frame>img{transition:none}}';
 
   var styled = false;
   function ensureStyle() {
@@ -1772,7 +1774,7 @@ box-shadow:var(--lift)}\
     img.alt = W_.photo;
     stage.appendChild(img);
     var vid = document.createElement('video');
-    vid.controls = true;
+    vid.controls = false;
     vid.playsInline = true;
     vid.setAttribute('playsinline', '');
     vid.preload = 'auto';
@@ -1953,15 +1955,40 @@ box-shadow:var(--lift)}\
       var p = vid.play();
       if (p && p.catch) p.catch(function () {});
     }
+    function fitVideoToPoster() {
+      var w = img.clientWidth, h = img.clientHeight;
+      if (!w || !h) return;
+      vid.style.width = w + 'px';
+      vid.style.height = h + 'px';
+    }
+    img.addEventListener('load', fitVideoToPoster);
+    function markVideoReady() {
+      if (!stage.classList.contains('is-video')) return;
+      if (vid.readyState < 2) return; // HAVE_CURRENT_DATA: a frame is decoded
+      fitVideoToPoster();
+      stage.classList.add('video-ready');
+      vid.controls = true;
+    }
+    vid.addEventListener('loadeddata', markVideoReady);
+    vid.addEventListener('playing', markVideoReady);
     function showVideo(shot) {
-      img.style.display = 'none';
+      // Keep the poster <img> visible. A <video> has no size until its
+      // metadata arrives, and Safari draws its controls on that empty box.
+      img.style.display = '';
+      img.style.opacity = '';
+      if (shot.url) img.src = sized(shot.url, 'large');
       vid.style.display = '';
       stage.classList.add('is-video');
+      stage.classList.remove('video-ready');
+      vid.controls = false;
+      fitVideoToPoster();
       vid.poster = shot.url ? sized(shot.url, 'large') : '';
       if (shot.video) {
         if (vid.getAttribute('src') !== shot.video) {
           vid.src = shot.video;
           playVideo();
+        } else {
+          markVideoReady();
         }
       } else if (vid.getAttribute('src')) {
         // Another video was playing. Drop it so this poster is what shows.
@@ -1978,6 +2005,7 @@ box-shadow:var(--lift)}\
         playVideo();
       }
       if (shot && shot.url && (shot.isVideo || shot.video) && !vid.poster) vid.poster = sized(shot.url, 'large');
+      if (shot && shot.url && (shot.isVideo || shot.video) && !img.getAttribute('src')) img.src = sized(shot.url, 'large');
       if (shot && shot.url && rail) {
         for (var k = 0; k < thumbs.length; k++) {
           var tip = thumbs[k].querySelector('img');
@@ -2001,8 +2029,11 @@ box-shadow:var(--lift)}\
       } else {
         try { vid.pause(); } catch (e) {}
         vid.style.display = 'none';
+        vid.controls = false;
         img.style.display = '';
+        img.style.opacity = '';
         stage.classList.remove('is-video');
+        stage.classList.remove('video-ready');
         img.src = next;
       }
       if (many) ct.textContent = (at + 1) + ' / ' + shots.length;
@@ -2019,7 +2050,7 @@ box-shadow:var(--lift)}\
     viewer = box;
     anim(box, [{ backgroundColor: 'rgba(6,8,12,0)' }, { backgroundColor: 'rgba(6,8,12,.42)' }], { duration: 280, easing: EASE });
     var from = onScreen(thumb);
-    var shownEl = vid.style.display !== 'none' ? vid : img;
+    var shownEl = img;
     var zoomIn = function () {
       var to = shownEl.getBoundingClientRect();
       if (!from || !to.width) {
