@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.24
+// @version      0.12.25
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -916,16 +916,16 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 .xtv-light .stage.video-ready>video{opacity:1;pointer-events:auto}\
 .xtv-light .stage>img{grid-area:1/1;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none;position:relative;z-index:1;transition:opacity .18s ease}\
 .xtv-light .stage.video-ready>img{opacity:0}\
-.xtv-light .lb{position:absolute;z-index:5;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:rgba(22,24,28,.62);color:#fff;display:grid;place-items:center;cursor:pointer;transition:background .2s,transform .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
-.xtv-light .lb:hover{background:rgba(39,44,48,.78);transform:scale(1.04)}\
+.xtv-light .lb{position:absolute;z-index:5;appearance:none;border:0;width:40px;height:40px;border-radius:50%;background:transparent;color:#fff;display:grid;place-items:center;cursor:pointer;transition:transform .2s;box-shadow:none}\
+.xtv-light .lb:hover{background:transparent;transform:scale(1.04)}\
 .xtv-light .lb svg{width:20px;height:20px}\
 .xtv-light .x{top:18px;right:18px;left:auto}\
 .xtv-light .p{left:18px;top:50%;margin-top:-20px}\
 .xtv-light .nx{right:18px;top:50%;margin-top:-20px}\
 .xtv-light .tl{position:absolute;z-index:6;top:16px;left:16px;display:flex;align-items:center;gap:8px}\
-.xtv-light .ct{position:relative;z-index:5;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:rgba(22,24,28,.55);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);box-shadow:0 8px 20px rgba(0,0,0,.22)}\
-.xtv-light .go{position:absolute;z-index:5;top:18px;right:66px;bottom:auto;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
-.xtv-light .go:hover{background:rgba(39,44,48,.78)}\
+.xtv-light .ct{position:relative;z-index:5;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:6px 12px;border-radius:999px;background:transparent;border:0;box-shadow:none}\
+.xtv-light .go{position:absolute;z-index:5;top:18px;right:66px;bottom:auto;appearance:none;border:0;border-radius:999px;background:transparent;color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;box-shadow:none}\
+.xtv-light .go:hover{background:transparent}\
 .xtv-light.has-rail{padding-bottom:76px}\
 .xtv-light.xtv-vbelow{padding-bottom:116px}\
 .xtv-light.xtv-vbelow.has-rail{padding-bottom:140px}\
@@ -950,9 +950,9 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 @media (hover:hover){.xtv-light .vbar .vgroup:hover .vvol,.xtv-light .vbar .vgroup:focus-within .vvol{width:76px!important;opacity:1;pointer-events:auto}}\
 @media (hover:none){.xtv-light .vbar .vvol{width:64px!important;opacity:1;pointer-events:auto}}\
 .xtv-light .vbar .vtime-d{opacity:.7}\
-.xtv-light .zoom{position:relative;z-index:6;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
+.xtv-light .zoom{position:relative;z-index:6;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:transparent;color:#fff;border:0;box-shadow:none}\
 .xtv-light .zoom button{appearance:none;border:0;background:transparent;color:#fff;min-width:34px;height:34px;border-radius:999px;display:grid;place-items:center;cursor:pointer;padding:0 6px;font:600 13px -apple-system,BlinkMacSystemFont,sans-serif}\
-.xtv-light .zoom button:hover{background:rgba(255,255,255,.14)}\
+.xtv-light .zoom button:hover{background:transparent}\
 .xtv-light .zoom button svg{width:20px;height:20px;display:block}\
 .xtv-light .zoom .zl{min-width:46px;font-variant-numeric:tabular-nums}\
 @media (max-width:520px){.xtv-light .vbar .vvol{display:none}.xtv-light .vbar{gap:6px;padding-right:8px}}\
