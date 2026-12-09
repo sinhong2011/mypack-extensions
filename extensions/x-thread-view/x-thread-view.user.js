@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.11
+// @version      0.12.12
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -984,7 +984,7 @@ box-shadow:var(--lift)}\
       } else {
         var img = document.createElement('img');
         img.src = sized(m.url, n > 1 ? 'small' : 'medium'); img.loading = 'lazy'; img.alt = W_.photo;
-        var shot = ctx.photo(m.url, t.id);
+        var shot = ctx.photo(m.url, t.id, img);
         img.addEventListener('click', function (e) { e.stopPropagation(); ctx.viewer(shot, img); });
         box.appendChild(img);
       }
@@ -1059,7 +1059,9 @@ box-shadow:var(--lift)}\
     var m = mediaEl(q, ctx);
     if (m) box.appendChild(m);
     box.setAttribute('data-xtv-id', q.id);
-    box.addEventListener('click', function (e) { e.stopPropagation(); if (!e.target.closest('a,video,img')) ctx.open(q.id); });
+    // Clicking the quote text must stay a text selection. The reply icon
+    // on the row is what opens the next drawer.
+    box.addEventListener('click', function (e) { e.stopPropagation(); });
     return box;
   }
 
@@ -1085,12 +1087,12 @@ box-shadow:var(--lift)}\
     var f = footEl(t);
     if (f) main.appendChild(f);
     row.appendChild(main);
+    // A click on the reply text is for selecting it. Only the 💬 icon
+    // (button.xtv-act.open) opens the next drawer.
     row.addEventListener('click', function (e) {
       if (e.target.closest('a,video,button,img')) return;
       if (e.metaKey || e.ctrlKey) { window.open('/' + t.handle + '/status/' + t.id, '_blank'); return; }
-      ctx.open(t.id);
     });
-    row.addEventListener('keydown', function (e) { if (e.key === 'Enter') ctx.open(t.id); });
     return row;
   }
 
@@ -1362,17 +1364,36 @@ box-shadow:var(--lift)}\
       if (t && t.closest && t.closest('button,a,input,textarea,select,label,[role="button"]')) return;
       var p0 = clientPos(e);
       if (p0 == null) return;
-      drag = { p0: p0, d: 0, fromScroll: !!fromScroll, pid: e.pointerId, moved: false };
-      sheet.setAttribute('data-swiping', '');
-      try { if (e.pointerId != null) sheet.setPointerCapture(e.pointerId); } catch (err) {}
+      // Capturing on pointerdown steals the drag that selects text in the
+      // replies. From the scroll area, wait until the pointer has moved.
+      drag = { p0: p0, x0: e.clientX, y0: e.clientY, d: 0, fromScroll: !!fromScroll, pid: e.pointerId, moved: false, captured: false };
+      if (!fromScroll) {
+        sheet.setAttribute('data-swiping', '');
+        try { if (e.pointerId != null) sheet.setPointerCapture(e.pointerId); drag.captured = true; } catch (err) {}
+      }
     }
     function onMove(e) {
       if (!drag) return;
+      var sel = window.getSelection && window.getSelection();
+      if (sel && !sel.isCollapsed && String(sel).length) {
+        drag = null;
+        sheet.removeAttribute('data-swiping');
+        return;
+      }
       var p = clientPos(e);
       if (p == null) return;
       var raw = p - drag.p0;
       var out = outward(raw);
       if (drag.fromScroll && out < 0) { out = 0; }
+      if (drag.fromScroll && !drag.captured) {
+        var dx = (e.clientX != null ? e.clientX : drag.x0) - drag.x0;
+        var dy = (e.clientY != null ? e.clientY : drag.y0) - drag.y0;
+        // Horizontal drags are text selection. Only a clear downward swipe
+        // starts moving the drawer.
+        if (Math.abs(dx) > Math.abs(dy) || out < 8) return;
+        sheet.setAttribute('data-swiping', '');
+        try { if (drag.pid != null) sheet.setPointerCapture(drag.pid); drag.captured = true; } catch (err) {}
+      }
       drag.d = out;
       drag.moved = drag.moved || Math.abs(out) > 4;
       var off = dragOffset(out);
@@ -1427,7 +1448,7 @@ box-shadow:var(--lift)}\
     var shots = [];
     var ctx = {
       open: function (id) { openSheet(id); },
-      photo: function (url, from) { var i = shots.length; shots.push({ url: url, from: from }); return i; },
+      photo: function (url, from, origin) { var i = shots.length; shots.push({ url: url, from: from, origin: origin || null }); return i; },
       viewer: function (i, thumb) { openViewer(shots, i, thumb); }
     };
     load(s.id).then(function (d) {
@@ -1678,7 +1699,7 @@ box-shadow:var(--lift)}\
       if (video && !file) {
         try { file = videoFromReact(cell); } catch (e) { file = ''; }
       }
-      shots.push({ url: cellPoster(cell), from: id, video: file, isVideo: video });
+      shots.push({ url: cellPoster(cell), from: id, video: file, isVideo: video, origin: cell.querySelector('img') || cell.querySelector('video') || cell });
     });
     if (!shots.length) {
       var n = (clicked && clicked.tagName === 'IMG') ? clicked : (clicked && clicked.querySelector && clicked.querySelector('img'));
@@ -1760,10 +1781,18 @@ box-shadow:var(--lift)}\
     var v = viewer;
     viewer = null;
     document.removeEventListener('touchmove', onLightTouchMove, { capture: true });
-    unlockPageScroll();
-    if (!v) return;
+    if (!v) { unlockPageScroll(); return; }
     if (v.stopMedia) v.stopMedia();
-    anim(v, [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT }).finished.then(function () { v.remove(); });
+    v.style.pointerEvents = 'none';
+    var finish = function () {
+      unlockPageScroll();
+      if (v.parentNode) v.remove();
+    };
+    // Reverse of the open: the picture shrinks back to its thumbnail while
+    // the glass backdrop clears. A plain opacity fade on the lightbox is
+    // easy to miss, and Safari keeps backdrop-filter painted until removal.
+    if (v.animateClose) v.animateClose().then(finish, finish);
+    else anim(v, [{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: EASE_OUT }).finished.then(finish);
   }
 
   function openViewer(shots, at, thumb) {
@@ -2048,6 +2077,57 @@ box-shadow:var(--lift)}\
     document.addEventListener('touchmove', onLightTouchMove, { capture: true, passive: false });
     document.body.appendChild(box);
     viewer = box;
+    box.animateClose = function () {
+      // The stage is the full lightbox, so measure the picture itself.
+      // Let the picture leave the stage: the stage clips its children.
+      stage.style.overflow = 'visible';
+      img.style.transition = 'none';
+      vid.style.transition = 'none';
+      var visual = (stage.classList.contains('video-ready') && vid.style.display !== 'none') ? vid : img;
+      var shot = shots[at];
+      var origin = (shot && shot.origin) || thumb;
+      var from = visual.getBoundingClientRect();
+      var to = onScreen(origin);
+      var jobs = [];
+      var fadeGlass = [
+        { backgroundColor: 'rgba(6,8,12,.42)', backdropFilter: 'blur(28px) saturate(1.35)', webkitBackdropFilter: 'blur(28px) saturate(1.35)' },
+        { backgroundColor: 'rgba(6,8,12,0)', backdropFilter: 'blur(0px) saturate(1)', webkitBackdropFilter: 'blur(0px) saturate(1)' }
+      ];
+      jobs.push(anim(box, fadeGlass, { duration: 320, easing: EASE_OUT }).finished);
+      var chrome = box.querySelectorAll('.lb, .ct, .go, .rail');
+      for (var c = 0; c < chrome.length; c++) {
+        jobs.push(anim(chrome[c], [{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: EASE_OUT }).finished);
+      }
+      var startTf = getComputedStyle(visual).transform;
+      if (!startTf || startTf === 'none') startTf = 'none';
+      var pieces = [img, vid];
+      if (to && from.width && from.height) {
+        var zoom = scale > 1 ? scale : 1;
+        var sx = (to.width / from.width) * zoom, sy = (to.height / from.height) * zoom;
+        var dx = to.left + to.width / 2 - (from.left + from.width / 2);
+        var dy = to.top + to.height / 2 - (from.top + from.height / 2);
+        var endTf = 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')';
+        for (var p = 0; p < pieces.length; p++) {
+          var piece = pieces[p];
+          if (piece.style.display === 'none') continue;
+          jobs.push(anim(piece, [
+            { transform: startTf, opacity: getComputedStyle(piece).opacity, offset: 0 },
+            { opacity: getComputedStyle(piece).opacity, offset: 0.72 },
+            { transform: endTf, opacity: 0, offset: 1 }
+          ], { duration: 320, easing: EASE_OUT }).finished);
+        }
+      } else {
+        for (var q = 0; q < pieces.length; q++) {
+          var bit = pieces[q];
+          if (bit.style.display === 'none') continue;
+          jobs.push(anim(bit, [
+            { opacity: getComputedStyle(bit).opacity, transform: startTf },
+            { opacity: 0, transform: startTf === 'none' ? 'scale(.96)' : startTf + ' scale(.96)' }
+          ], { duration: 240, easing: EASE_OUT }).finished);
+        }
+      }
+      return Promise.all(jobs);
+    };
     anim(box, [{ backgroundColor: 'rgba(6,8,12,0)' }, { backgroundColor: 'rgba(6,8,12,.42)' }], { duration: 280, easing: EASE });
     var from = onScreen(thumb);
     var shownEl = img;
