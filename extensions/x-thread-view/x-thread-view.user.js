@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.18
+// @version      0.12.19
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -2332,7 +2332,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       vbar.style.left = centre + 'px';
     }
 
-    var scale = 1, tx = 0, ty = 0, minScale = 1, maxScale = 4;
+    var scale = 1, tx = 0, ty = 0, minScale = 0.25, maxScale = 4;
     function zoomTargets() { return [img, vid]; }
     function applyZoom() {
       var tf = 'translate(' + tx + 'px,' + ty + 'px) scale(' + scale + ')';
@@ -2404,7 +2404,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     var lastTap = 0;
     stage.addEventListener('dblclick', function (e) {
       e.preventDefault();
-      if (scale > 1.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY);
+      if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY);
     });
     stage.addEventListener('touchend', function (e) {
       if (e.changedTouches.length !== 1 || e.touches.length) return;
@@ -2412,7 +2412,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       if (now - lastTap < 280) {
         e.preventDefault();
         var t = e.changedTouches[0];
-        if (scale > 1.05) resetZoom(); else zoomAt(2.4, t.clientX, t.clientY);
+        if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, t.clientX, t.clientY);
         lastTap = 0;
       } else lastTap = now;
     });
