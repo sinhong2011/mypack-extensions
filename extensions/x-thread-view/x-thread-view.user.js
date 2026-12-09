@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.29
+// @version      0.12.30
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -918,14 +918,14 @@ box-shadow:var(--lift)}\
 article.xtv-ad>.xtv-ad-toggle{display:block}\
 article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 @keyframes xtv-fade{from{opacity:0}to{opacity:1}}\
-.xtv-light .stage{position:relative;z-index:1;flex:1 1 0;min-width:0;min-height:0;width:100%;height:auto;display:grid;place-items:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
+.xtv-light .stage{position:relative;z-index:1;flex:1 1 0;min-width:0;min-height:0;width:100%;height:auto;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr);place-items:center;overflow:hidden;border-radius:24px;touch-action:none;cursor:zoom-in}\
 .xtv-light .stage.zoomed{cursor:grab}\
 .xtv-light .stage.zoomed.dragging{cursor:grabbing}\
-.xtv-light .stage>video{transform-origin:center center;will-change:transform;grid-area:1/1;max-width:100%;max-height:100%;object-fit:contain;border-radius:20px;background:#000;opacity:0;pointer-events:none;transition:opacity .18s ease}\
+.xtv-light .stage>video{transform-origin:center center;will-change:transform;grid-area:1/1;max-width:100%;max-height:100%;min-width:0;min-height:0;object-fit:contain;border-radius:20px;background:#000;opacity:0;pointer-events:none;transition:opacity .18s ease}\
 .xtv-light .stage.is-video{cursor:zoom-in}\
 .xtv-light .stage.is-video.zoomed{cursor:grab}\
 .xtv-light .stage.video-ready>video{opacity:1;pointer-events:auto}\
-.xtv-light .stage>img{grid-area:1/1;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none;position:relative;z-index:1;transition:opacity .18s ease}\
+.xtv-light .stage>img{grid-area:1/1;max-width:100%;max-height:100%;min-width:0;min-height:0;width:auto;height:auto;object-fit:contain;border-radius:20px;box-shadow:0 28px 90px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);transform-origin:center center;will-change:transform;user-select:none;-webkit-user-drag:none;pointer-events:none;position:relative;z-index:1;transition:opacity .18s ease}\
 .xtv-light .stage.video-ready>img{opacity:0}\
 .xtv-light .stage>.xtv-adopted{grid-area:1/1;position:relative;z-index:2;max-width:100%;max-height:100%;transform-origin:center center;will-change:transform;border-radius:20px;overflow:hidden}\
 .xtv-light .stage.xtv-adopted-on>img,.xtv-light .stage.xtv-adopted-on>video{display:none!important}\
