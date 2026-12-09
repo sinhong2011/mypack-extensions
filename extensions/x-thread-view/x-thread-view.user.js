@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.12
+// @version      0.12.13
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -653,10 +653,10 @@ box-shadow:var(--lift)}\
 --bg:#1e2732;--edge:rgba(255,255,255,.06);--gloss:rgba(255,255,255,.12);--grip:rgba(255,255,255,.22);--lift:0 2px 8px rgba(0,0,0,.30),0 16px 40px rgba(0,0,0,.38),0 40px 96px rgba(0,0,0,.34)}\
 .xtv-dlg.dark{--fg:#e7e9ea;--sub:#71767b;--line:#2f3336;--thread:#333639;--hover:rgba(255,255,255,.03);--btnhover:rgba(239,243,244,.1);--skel:rgba(255,255,255,.07);\
 --bg:#16181c;--edge:rgba(255,255,255,.07);--gloss:rgba(255,255,255,.14);--grip:rgba(255,255,255,.22);--lift:0 2px 8px rgba(0,0,0,.40),0 16px 44px rgba(0,0,0,.50),0 40px 110px rgba(0,0,0,.45)}\
-.xtv-dlg.glass{background:transparent;--xtv-glass-bg:rgba(255,255,255,.82)}\
-.xtv-dlg.glass.dim{--xtv-glass-bg:rgba(30,39,50,.84)}\
-.xtv-dlg.glass.dark{--xtv-glass-bg:rgba(22,24,28,.86)}\
-.xtv-dlg.glass::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;background:var(--xtv-glass-bg);-webkit-backdrop-filter:blur(28px) saturate(1.45);backdrop-filter:blur(28px) saturate(1.45)}\
+.xtv-dlg.glass{background:transparent;--xtv-glass-bg:rgba(255,255,255,.68)}\
+.xtv-dlg.glass.dim{--xtv-glass-bg:rgba(30,39,50,.70)}\
+.xtv-dlg.glass.dark{--xtv-glass-bg:rgba(22,24,28,.72)}\
+.xtv-dlg.glass::before{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;background:var(--xtv-glass-bg);-webkit-backdrop-filter:blur(40px) saturate(1.5);backdrop-filter:blur(40px) saturate(1.5)}\
 .xtv-dlg.glass>.xtv-body{position:relative;z-index:1}\
 .xtv-dlg.under{pointer-events:none}\
 .xtv-dlg.under>.xtv-grab{opacity:0}\
