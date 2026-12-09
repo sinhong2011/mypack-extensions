@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.19
+// @version      0.12.20
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -927,6 +927,10 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
 .xtv-light .go{position:absolute;z-index:5;top:18px;right:66px;bottom:auto;appearance:none;border:0;border-radius:999px;background:rgba(22,24,28,.62);color:#fff;font:600 14px -apple-system,BlinkMacSystemFont,sans-serif;padding:10px 16px;cursor:pointer;transition:background .2s;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28)}\
 .xtv-light .go:hover{background:rgba(39,44,48,.78)}\
 .xtv-light.has-rail{padding-bottom:76px}\
+.xtv-light.xtv-clean{padding:16px}\
+.xtv-light.xtv-clean.has-rail{padding-bottom:16px}\
+.xtv-light .lb,.xtv-light .tl,.xtv-light .go,.xtv-light .rail,.xtv-light .vbar{transition:opacity .18s ease}\
+.xtv-light.xtv-clean .lb,.xtv-light.xtv-clean .tl,.xtv-light.xtv-clean .go,.xtv-light.xtv-clean .rail,.xtv-light.xtv-clean .vbar{opacity:0;pointer-events:none}\
 .xtv-light .rail{position:absolute;z-index:4;left:50%;bottom:max(14px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:inline-flex;width:max-content;max-width:calc(100vw - 140px);gap:8px;align-items:center;padding:4px;overflow-x:auto;overflow-y:hidden;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;background:transparent;border:0;box-shadow:none;scrollbar-width:none}\
 .xtv-light .rail::-webkit-scrollbar{display:none}\
 .xtv-light .vbar{position:absolute;z-index:6;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;width:min(560px,calc(100% - 24px));padding:6px 12px 6px 6px;border-radius:999px;background:rgba(22,24,28,.66);color:#fff;-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.12);box-shadow:0 10px 28px rgba(0,0,0,.28);font:600 12px -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;touch-action:none}\
@@ -2404,6 +2408,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     var lastTap = 0;
     stage.addEventListener('dblclick', function (e) {
       e.preventDefault();
+      cancelCleanToggle();
       if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, e.clientX, e.clientY);
     });
     stage.addEventListener('touchend', function (e) {
@@ -2411,6 +2416,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       var now = Date.now();
       if (now - lastTap < 280) {
         e.preventDefault();
+        cancelCleanToggle();
         var t = e.changedTouches[0];
         if (Math.abs(scale - 1) > 0.05) resetZoom(); else zoomAt(2.4, t.clientX, t.clientY);
         lastTap = 0;
@@ -2462,6 +2468,31 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     }
     stage.addEventListener('pointerup', endPointer);
     stage.addEventListener('pointercancel', endPointer);
+
+    // Single click on the picture hides every viewer control, so only the
+    // image is left. Click again to bring the controls back. Wait a moment
+    // so a double-click can zoom instead of toggling this mode twice.
+    var cleanTimer = 0;
+    var tapX = 0, tapY = 0, tapMoved = false;
+    function cancelCleanToggle() {
+      if (cleanTimer) { clearTimeout(cleanTimer); cleanTimer = 0; }
+    }
+    stage.addEventListener('pointerdown', function (e) {
+      if (e.button != null && e.button !== 0) return;
+      tapX = e.clientX; tapY = e.clientY; tapMoved = false;
+    });
+    stage.addEventListener('pointermove', function (e) {
+      if (Math.abs(e.clientX - tapX) > 8 || Math.abs(e.clientY - tapY) > 8) tapMoved = true;
+    });
+    stage.addEventListener('pointerup', function (e) {
+      if (e.button != null && e.button !== 0) return;
+      if (tapMoved || pointers.size > 0) return;
+      cancelCleanToggle();
+      cleanTimer = setTimeout(function () {
+        cleanTimer = 0;
+        box.classList.toggle('xtv-clean');
+      }, 280);
+    });
 
     box.addEventListener('mousedown', function (e) {
       if (e.target === box && scale <= 1.01) closeViewer();
