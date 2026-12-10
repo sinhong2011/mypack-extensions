@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.42
+// @version      0.12.43
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -2356,14 +2356,14 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     var adopted = null;
     function playerForShot(shot) {
       if (!shot || !(shot.isVideo || shot.video)) return null;
-      if (shot.player && shot.player.isConnected) return shot.player;
-      var o = shot.origin;
-      if (o && o.closest) {
-        var pl = o.closest('[data-testid="videoPlayer"]');
-        if (pl && !box.contains(pl)) return pl;
-        if (pl && adopted && adopted.node === pl) return pl;
-      }
-      return null;
+      var pl = (shot.player && shot.player.isConnected) ? shot.player : null;
+      if (!pl && shot.origin && shot.origin.closest) pl = shot.origin.closest('[data-testid="videoPlayer"]');
+      if (!pl || (box.contains(pl) && !(adopted && adopted.node === pl))) return null;
+      // Multi-media grids: controls sit beside videoPlayer/videoComponent,
+      // not inside it. Climb to the widest wrapper holding this one video
+      // and no photo link, or the adopted stage shows no controls.
+      while (pl.parentElement && !box.contains(pl.parentElement) && pl.parentElement.tagName !== 'ARTICLE' && !pl.parentElement.querySelector('a[href*="/photo/"]') && pl.parentElement.querySelectorAll('video').length === 1) pl = pl.parentElement;
+      return pl;
     }
     function fitAdopted() {
       if (!adopted) return;
