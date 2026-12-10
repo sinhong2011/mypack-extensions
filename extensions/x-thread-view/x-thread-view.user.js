@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.41
+// @version      0.12.42
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -2244,19 +2244,31 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     var tc = cells[at] || cell;
     if (tc) thumb = tc.querySelector('img') || tc.querySelector('video') || tc;
     if (clicked && clicked.tagName === 'IMG') thumb = clicked;
+    // API media is the source of truth for shots (count, order, posters,
+    // video files); DOM shots only supply the adopted player / origin.
+    // Reconcile by media stem, falling back to index.
+    function reconcile(media) {
+      if (!media || !media.length) return;
+      var byStem = {};
+      shots.forEach(function (sh) { var s = mediaStemOf(sh.url); if (s) byStem[s] = sh; });
+      var next = media.map(function (m, k) {
+        var old = byStem[mediaStemOf(m.url)] || shots[k] || {};
+        return { url: mediaUrlOf(m.url) || old.url || '', from: id,
+          video: (m.video && isFileVideoUrl(m.video)) ? m.video : (old.video || ''),
+          isVideo: m.type !== 'photo', origin: old.origin || null, player: old.player || null };
+      });
+      shots.splice.apply(shots, [0, shots.length].concat(next));
+      if (window.localStorage && localStorage.getItem('xtv-debug')) console.log('[xtv] shots', shots.map(function (s) { return (s.isVideo ? 'video' : 'photo') + ':' + (mediaStemOf(s.url) || s.url); }));
+    }
+    if (id && cache[id]) { var ct = tweetIn(cache[id], id); if (ct) reconcile(ct.media); }
+    if (at >= shots.length) at = 0;
     ensureStyle();
     openViewer(shots, at, thumb);
-    if (id && shots.some(function (sh) { return sh.isVideo && (!sh.video || !sh.url); }) && (tpl || cache[id])) {
+    if (id && (tpl || cache[id])) {
       load(id).then(function (d) {
         var t = tweetIn(d, id);
-        if (!t || !t.media || !t.media.length) return;
-        var same = t.media.length === shots.length;
-        shots.forEach(function (sh, k) {
-          if (!sh.isVideo || (sh.video && sh.url)) return;
-          var v = videoForShot(t.media, sh, k, same);
-          if (v && isFileVideoUrl(v)) sh.video = v;
-          if (!sh.url && same && t.media[k] && t.media[k].url) sh.url = mediaUrlOf(t.media[k].url);
-        });
+        if (!t) return;
+        reconcile(t.media);
         if (viewer && viewer.refresh) viewer.refresh();
       }, function () {});
     }
@@ -2926,7 +2938,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       if (shot && shot.url && rail) {
         for (var k = 0; k < thumbs.length; k++) {
           var tip = thumbs[k].querySelector('img');
-          if (tip && !tip.getAttribute('src') && shots[k].url) tip.src = sized(shots[k].url, 'thumb');
+          if (tip && shots[k] && shots[k].url && tip.src !== sized(shots[k].url, 'thumb')) tip.src = sized(shots[k].url, 'thumb');
         }
       }
     };
