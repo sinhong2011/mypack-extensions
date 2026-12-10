@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.43
+// @version      0.12.44
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -2426,6 +2426,9 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       player.classList.add('xtv-adopted');
       stage.classList.add('xtv-adopted-on');
       try { vid.pause(); } catch (e) {}
+      // Timeline autoplay is muted; in the viewer the user asked for sound.
+      var avs = player.tagName === 'VIDEO' ? [player] : player.querySelectorAll('video');
+      for (var ai = 0; ai < avs.length; ai++) { avs[ai].muted = false; if (!avs[ai].volume) avs[ai].volume = 1; }
       resumeIfHeld(player);
       holdOtherVideos(player);
       fitAdopted();
@@ -2856,6 +2859,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     }
     var shownIndex = -1;
     function playVideo() {
+      vid.muted = false; if (!vid.volume) vid.volume = 1;
       var p = vid.play();
       if (p && p.catch) p.catch(function () {});
     }
