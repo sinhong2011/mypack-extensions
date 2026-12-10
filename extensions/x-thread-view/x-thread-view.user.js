@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.31
+// @version      0.12.41
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -2014,7 +2014,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
   }
   // cellPoster is the still image of a cell: the photo, or a video's poster.
   function cellPoster(cell) {
-    var v = cell.querySelector('video');
+    var v = cell.tagName === 'VIDEO' ? cell : cell.querySelector('video'); 
     var u = v && usableImageUrl(v.getAttribute('poster') || v.poster || '');
     if (u) return u;
     var imgs = cell.querySelectorAll('img');
@@ -2032,7 +2032,7 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     return '';
   }
   function cellVideoFile(cell) {
-    var v = cell.querySelector('video');
+    var v = cell.tagName === 'VIDEO' ? cell : cell.querySelector('video'); 
     if (!v) return '';
     var src = v.currentSrc || v.getAttribute('src') || '';
     if (isFileVideoUrl(src)) return src;
@@ -2084,6 +2084,41 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     return '';
   }
 
+  // posterFromReact: the DOM often has no <video poster> or poster img;
+  // the media_url_https still sits in the cell's React props.
+  function posterFromReact(cell) {
+    var node = cell, hops = 0;
+    while (node && hops < 6) {
+      var keys = Object.keys(node);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (k.indexOf('__reactProps$') !== 0 && k.indexOf('__reactFiber$') !== 0) continue;
+        var found = imageInObject(node[k], 0, []);
+        if (found) return found;
+      }
+      node = node.parentElement; hops++;
+    }
+    return '';
+  }
+  function imageInObject(o, depth, seen) {
+    if (!o || typeof o !== 'object' || depth > 6) return '';
+    if (seen.indexOf(o) >= 0) return '';
+    seen.push(o);
+    var direct = o.media_url_https || o.preview_image_url || o.poster_url || '';
+    if (typeof direct === 'string' && /pbs\.twimg\.com\/(media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\//.test(direct)) return usableImageUrl(direct);
+    var keys = Object.keys(o);
+    for (var i = 0; i < keys.length && i < 40; i++) {
+      var k = keys[i];
+      if (k === 'return' || k === 'child' || k === 'sibling' || k === 'stateNode' || k === 'alternate' || k === '_owner' || k === 'ref') continue;
+      var v = o[k];
+      if (v && typeof v === 'object') {
+        var found = imageInObject(v, depth + 1, seen);
+        if (found) return found;
+      }
+    }
+    return '';
+  }
+
   // tweetIn finds a post by id in a parsed TweetDetail answer.
   function tweetIn(d, id) {
     if (!d) return null;
@@ -2118,8 +2153,14 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
   // or an a[href*="/photo/"] / a[href*="/video/"].
   function openPhotosFromArticle(art, clicked) {
     if (!art) return false;
-    var id = articleStatus(art);
-    var cells = mediaCellsOf(art);
+    // postOf walks to the outermost article, but the media cells belong to
+    // the innermost article around the click; mediaCellsOf(outermost)
+    // filters them all out (closest article !== outermost), leaving one
+    // fallback shot and no rail/nav on multi-media posts.
+    var scope = (clicked && clicked.closest && clicked.closest('article')) || art;
+    var id = articleStatus(scope) || articleStatus(art);
+    var cells = mediaCellsOf(scope);
+    if (!cells.length && scope !== art) cells = mediaCellsOf(art);
     var shots = [];
     cells.forEach(function (cell) {
       var video = cellIsVideo(cell);
@@ -2131,8 +2172,46 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       if (video) {
         player = (cell.matches && cell.matches('[data-testid="videoPlayer"]')) ? cell : cell.querySelector('[data-testid="videoPlayer"]');
       }
-      shots.push({ url: cellPoster(cell), from: id, video: file, isVideo: video, origin: cell.querySelector('img') || cell.querySelector('video') || cell, player: player });
+      shots.push({ url: cellPoster(cell) || (video ? posterFromReact(cell) : ''), from: id, video: file, isVideo: video, origin: cell.querySelector('img') || cell.querySelector('video') || cell, player: player });
     });
+    // X may wrap a whole media grid (photos, or video + photo) in one
+    // tweetPhoto cell, leaving one shot and no thumbnail rail / prev-next.
+    // Rebuild shots from every distinct media item in the article, in DOM
+    // order, when that finds more than the cells did.
+    {
+      var mediaShots = [], seenStems = {};
+      var mediaNodes = scope.querySelectorAll('[data-testid="videoPlayer"], [data-testid="videoComponent"], video, [data-testid="tweetPhoto"] img, a[href*="/photo/"] img, img[src*="pbs.twimg.com/media/"]'); 
+      // Quoted-post media sits in a nested article; it is not this post's.
+      if (scope.tagName === 'ARTICLE') {
+        mediaNodes = Array.prototype.filter.call(mediaNodes, function (node) {
+          return node.closest('article') === scope;
+        });
+      }
+      for (var pi = 0; pi < mediaNodes.length; pi++) {
+        var node = mediaNodes[pi];
+        var testid = node.getAttribute && node.getAttribute('data-testid');
+        if (node.tagName === 'VIDEO' || testid === 'videoPlayer' || testid === 'videoComponent') {
+          var playerNode = (node.closest && node.closest('[data-testid="videoPlayer"]')) || node;
+          // X sometimes puts the controls beside videoComponent, not inside
+          // it: adopting only the component leaves a blank stage. Climb to
+          // the widest wrapper holding this one video and no photo link.
+          while (playerNode.parentElement && playerNode.parentElement !== scope && playerNode.parentElement.tagName !== 'ARTICLE' && !playerNode.parentElement.querySelector('a[href*="/photo/"]') && playerNode.parentElement.querySelectorAll('video').length === 1) playerNode = playerNode.parentElement;
+          if (mediaShots.some(function (sh) { return sh.player && (sh.player === playerNode || sh.player.contains(playerNode) || playerNode.contains(sh.player)); })) continue;
+          var vfile = cellVideoFile(playerNode);
+          if (!vfile) { try { vfile = videoFromReact(playerNode); } catch (e) { vfile = ''; } }
+          mediaShots.push({ url: cellPoster(playerNode) || posterFromReact(playerNode), from: id, video: vfile, isVideo: true, origin: playerNode.querySelector ? (playerNode.querySelector('video') || playerNode.querySelector('img') || playerNode) : playerNode, player: playerNode });
+          continue;
+        }
+        // A video's poster img is not a separate photo shot.
+        if (node.closest && node.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]')) continue;
+        var purl = usableImageUrl(node.currentSrc || node.getAttribute('src') || '');
+        var stem = mediaStemOf(purl) || purl;
+        if (!purl || seenStems[stem]) continue;
+        seenStems[stem] = true;
+        mediaShots.push({ url: purl, from: id, video: '', isVideo: false, origin: node, player: null });
+      }
+      if (mediaShots.length > shots.length) shots = mediaShots;
+    }
     if (!shots.length) {
       var n = (clicked && clicked.tagName === 'IMG') ? clicked : (clicked && clicked.querySelector && clicked.querySelector('img'));
       var one = n && usableImageUrl(n.currentSrc || n.src || '');
@@ -2142,8 +2221,14 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     // Which cell was clicked: by the DOM first, then by the /photo/N or
     // /video/N link.
     var at = -1;
+    if (clicked && clicked.tagName === 'IMG') {
+      var clickedStem = mediaStemOf(usableImageUrl(clicked.currentSrc || clicked.src || ''));
+      for (var si = 0; si < shots.length; si++) {
+        if (shots[si].origin === clicked || (clickedStem && mediaStemOf(shots[si].url) === clickedStem)) { at = si; break; }
+      }
+    }
     var cell = clicked && clicked.closest ? clicked.closest(MEDIA_CELL) : null;
-    if (cell) {
+    if (at < 0 && cell) {
       for (var i = 0; i < cells.length; i++) {
         // cells are the outermost media cells, so the clicked cell is one of
         // them or sits inside one of them.
@@ -2161,13 +2246,13 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     if (clicked && clicked.tagName === 'IMG') thumb = clicked;
     ensureStyle();
     openViewer(shots, at, thumb);
-    if (id && shots.some(function (sh) { return sh.isVideo && !sh.video; }) && (tpl || cache[id])) {
+    if (id && shots.some(function (sh) { return sh.isVideo && (!sh.video || !sh.url); }) && (tpl || cache[id])) {
       load(id).then(function (d) {
         var t = tweetIn(d, id);
         if (!t || !t.media || !t.media.length) return;
         var same = t.media.length === shots.length;
         shots.forEach(function (sh, k) {
-          if (!sh.isVideo || sh.video) return;
+          if (!sh.isVideo || (sh.video && sh.url)) return;
           var v = videoForShot(t.media, sh, k, same);
           if (v && isFileVideoUrl(v)) sh.video = v;
           if (!sh.url && same && t.media[k] && t.media[k].url) sh.url = mediaUrlOf(t.media[k].url);
@@ -2375,7 +2460,13 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
         var tip = document.createElement('img');
         tip.alt = '';
         tip.loading = 'lazy';
-        tip.src = sized(shot.url, 'thumb');
+        if (shot.url) {
+          tip.addEventListener('error', function () {
+            // name=thumb is not valid for every poster host; retry plain.
+            if (tip.src !== shot.url) tip.src = shot.url;
+          });
+          tip.src = sized(shot.url, 'thumb');
+        }
         th.appendChild(tip);
         if (shot.isVideo || shot.video) th.classList.add('vid');
         th.addEventListener('click', function (e) {
@@ -2781,6 +2872,17 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
       // Use X's own player (with X's controls) when it is on the page.
       if (adoptPlayer(playerForShot(shot))) {
         stage.classList.add('is-video');
+        // No usable poster: capture a frame for the thumbnail rail.
+        var tip = thumbs[at] && thumbs[at].querySelector('img');
+        var av = adopted.node.tagName === 'VIDEO' ? adopted.node : adopted.node.querySelector('video');
+        if (tip && av && av.videoWidth) {
+          try {
+            var cv = document.createElement('canvas');
+            cv.width = 160; cv.height = Math.max(1, Math.round(160 * av.videoHeight / av.videoWidth));
+            cv.getContext('2d').drawImage(av, 0, 0, cv.width, cv.height);
+            tip.src = cv.toDataURL('image/jpeg', 0.7);
+          } catch (e) {}
+        }
         return;
       }
       releaseAdopted(true);
@@ -3019,7 +3121,17 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     box.go = go;
     lockPageScroll();
     document.addEventListener('touchmove', onLightTouchMove, { capture: true, passive: false });
-    document.body.appendChild(box);
+    // Mount inside X's React root, not body. The adopted X player is a
+    // React subtree and its controls use handlers delegated at that root;
+    // moving the player to body leaves them visible but unclickable.
+    var mount = document.getElementById('react-root');
+    if (!mount) {
+      var seed = (shots[at] && (shots[at].player || shots[at].origin)) || thumb;
+      var node = seed && seed.nodeType === 1 ? seed : null;
+      while (node && node.parentElement && node.parentElement !== document.body) node = node.parentElement;
+      mount = node && node.parentElement === document.body ? node : document.body;
+    }
+    mount.appendChild(box);
     viewer = box;
     fitAdopted();
     box.animateClose = function () {
@@ -3099,7 +3211,28 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     if (shownEl !== img || (img.complete && img.naturalWidth)) zoomIn(); else img.addEventListener('load', zoomIn, { once: true });
   }
 
+  // Open link in app: MyPack has no address bar, so Cmd/Ctrl+Shift+O
+  // prompts for an X link (or paste one outside a text field) and
+  // navigates this window to it.
+  function openLinkInApp(text) {
+    var m = /x\.com\/(i\/status\/(\d+)|([A-Za-z0-9_]+)\/status\/(\d+))/.exec(String(text || ''));
+    if (!m) return false;
+    location.assign('/' + m[1]);
+    return true;
+  }
+  document.addEventListener('paste', function (e) {
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    var text = e.clipboardData && e.clipboardData.getData('text');
+    if (text && openLinkInApp(text)) e.preventDefault();
+  }, true);
   document.addEventListener('keydown', function (e) {
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === 'O' || e.key === 'o')) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      var link = window.prompt('Open X link in app');
+      if (link) openLinkInApp(link);
+      return;
+    }
     if (!layer && !viewer) return;
     if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeTop(); return; }
     if (!viewer && e.key === 'ArrowLeft' && e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); closeTop(); return; }
