@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.44
+// @version      0.12.45
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -3280,6 +3280,40 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     return false;
   }
 
+  // extendControlOf: X sometimes renders the extend / full screen button
+  // in a sibling wrapper beside [data-testid="videoPlayer"] (the same
+  // layout that hid multi-media controls), so requiring the click to be
+  // inside the player misses it and X enters native fullscreen. Find the
+  // control anywhere in the click path up to the article instead.
+  function extendControlOf(e, art) {
+    var path = e.composedPath ? e.composedPath() : null;
+    if (!path) {
+      path = [];
+      for (var n = e.target; n; n = n.parentNode) path.push(n);
+    }
+    for (var i = 0; i < path.length; i++) {
+      var node = path[i];
+      if (node === art) break;
+      if (!node || node.nodeType !== 1 || !node.getAttribute) continue;
+      var label = (node.getAttribute('aria-label') || '') + ' ' + (node.getAttribute('title') || '');
+      if (isExtendLabel(label)) return node;
+    }
+    return null;
+  }
+
+  // playerNearExtend: the player belonging to an extend control. Climb
+  // from the control to the narrowest ancestor (within the article) that
+  // holds exactly one video, mirroring the wrapper-climb used when
+  // adopting a player; fall back to the article's first player.
+  function playerNearExtend(control, art) {
+    for (var n = control && control.parentNode; n && n !== art; n = n.parentNode) {
+      if (n.querySelectorAll && n.querySelectorAll('video').length === 1) {
+        return n.querySelector('[data-testid="videoPlayer"]') || n.querySelector('video');
+      }
+    }
+    return art.querySelector('[data-testid="videoPlayer"], video');
+  }
+
   document.addEventListener('click', function (e) {
     if (composing || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var art = postOf(e.target);
@@ -3291,6 +3325,26 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     if (!art || (layer && layer.root.contains(art))) return;
     var id = articleStatus(art);
     if (!id) return;
+    // Extend / full screen on a timeline video opens the viewer, never
+    // native fullscreen -- including when X puts the button beside the
+    // player rather than inside it. Inside the viewer itself, X's own
+    // full screen control keeps working.
+    if (!(viewer && viewer.contains(e.target))) {
+      var extendCtl = extendControlOf(e, art);
+      if (extendCtl) {
+        var extendPlayer = playerNearExtend(extendCtl, art);
+        if (extendPlayer) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          var extendScope = extendCtl.closest('article') || art;
+          if (extendScope !== art && !art.contains(extendScope)) extendScope = art;
+          if (!openPhotosFromArticle(extendScope, extendPlayer)) {
+            if (tpl || cache[id]) openSheet(id, art);
+          }
+          return;
+        }
+      }
+    }
     // Photos: soft glass viewer from DOM URLs (no TweetDetail tpl needed).
     // meta/ctrl-click filtered above so X's /photo page still works.
     var photoHit = e.target.closest('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], a[href*="/photo/"], a[href*="/video/"]');
