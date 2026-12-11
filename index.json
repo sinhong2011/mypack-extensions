@@ -7,7 +7,7 @@
       "sites": [
         "all-sites"
       ],
-      "url": "https://raw.githubusercontent.com/sinhong2011/mypack-extensions/5616eee1430b42830cc5430dd4ea42e8b9e0f0af/extensions/jian-to-fan/jian-to-fan.user.js",
+      "url": "https://raw.githubusercontent.com/sinhong2011/mypack-extensions/524f295fdada84cb3622c224fb448923e4e06a53/extensions/jian-to-fan/jian-to-fan.user.js",
       "sha256": "0e4524878eb6b5fb7ddb66f660a3e72a4cea241e3527bd3861b46f82a76ede1f",
       "homepage": "https://github.com/sinhong2011/mypack-extensions/tree/main/extensions/jian-to-fan"
     },
@@ -18,8 +18,8 @@
         "x.com",
         "twitter.com"
       ],
-      "url": "https://raw.githubusercontent.com/sinhong2011/mypack-extensions/5616eee1430b42830cc5430dd4ea42e8b9e0f0af/extensions/x-thread-view/x-thread-view.user.js",
-      "sha256": "8ef16c9939159177fc8a7a2d3baa4b72c634403b00c76c4e5cb984651e029e99",
+      "url": "https://raw.githubusercontent.com/sinhong2011/mypack-extensions/524f295fdada84cb3622c224fb448923e4e06a53/extensions/x-thread-view/x-thread-view.user.js",
+      "sha256": "f6b4285c3290e932325d55a317a099a8d2a8b075356fc6512b0e65c9c0236a32",
       "homepage": "https://github.com/sinhong2011/mypack-extensions/tree/main/extensions/x-thread-view"
     }
   ]
