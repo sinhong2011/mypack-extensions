@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.44
+// @version      0.12.47
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -3280,6 +3280,95 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     return false;
   }
 
+  // extendControlOf: X sometimes renders the extend / full screen button
+  // in a sibling wrapper beside [data-testid="videoPlayer"] (the same
+  // layout that hid multi-media controls), so requiring the click to be
+  // inside the player misses it and X enters native fullscreen. Find the
+  // control anywhere in the click path up to the article instead.
+  function extendControlOf(e, art) {
+    var path = e.composedPath ? e.composedPath() : null;
+    if (!path) {
+      path = [];
+      for (var n = e.target; n; n = n.parentNode) path.push(n);
+    }
+    for (var i = 0; i < path.length; i++) {
+      var node = path[i];
+      if (node === art) break;
+      if (!node || node.nodeType !== 1 || !node.getAttribute) continue;
+      var label = (node.getAttribute('aria-label') || '') + ' ' + (node.getAttribute('title') || '');
+      if (isExtendLabel(label)) return node;
+    }
+    return null;
+  }
+
+  // playerNearExtend: the player belonging to an extend control. Climb
+  // from the control to the narrowest ancestor (within the article) that
+  // holds exactly one video, mirroring the wrapper-climb used when
+  // adopting a player; fall back to the article's first player.
+  function playerNearExtend(control, art) {
+    for (var n = control && control.parentNode; n && n !== art; n = n.parentNode) {
+      if (n.querySelectorAll && n.querySelectorAll('video').length === 1) {
+        return n.querySelector('[data-testid="videoPlayer"]') || n.querySelector('video');
+      }
+    }
+    return art.querySelector('[data-testid="videoPlayer"], video');
+  }
+
+  // Multi-media carousel: X dismisses a hovered video's controls almost
+  // immediately. While the pointer is anywhere over a multi-media post,
+  // keep re-pinning its control bars visible and replay mousemove so X's
+  // own auto-hide timer keeps resetting; stop when the pointer leaves.
+  var pinnedControls = [], hoverPin = null;
+  function unpinControls() {
+    pinnedControls.forEach(function (n) {
+      n.style.removeProperty('opacity');
+      n.style.removeProperty('visibility');
+      n.style.removeProperty('pointer-events');
+    });
+    pinnedControls = [];
+  }
+  function pinControlsIn(art) {
+    var btns = art.querySelectorAll('[aria-label="Full screen"], [aria-label="Mute"], [aria-label="Unmute"], [aria-label="Settings"], [aria-label="Play"], [aria-label="Pause"], [aria-label="Picture-in-Picture"]');
+    var seen = new Set(pinnedControls);
+    btns.forEach(function (b) {
+      for (var m = b; m && m !== art; m = m.parentNode) {
+        if (m.nodeType !== 1 || !m.style) continue;
+        m.style.setProperty('opacity', '1', 'important');
+        m.style.setProperty('visibility', 'visible', 'important');
+        m.style.setProperty('pointer-events', 'auto', 'important');
+        if (!seen.has(m)) { seen.add(m); pinnedControls.push(m); }
+      }
+    });
+  }
+  function stopHoverPin() {
+    if (hoverPin) { clearInterval(hoverPin.timer); hoverPin = null; }
+    unpinControls();
+  }
+  document.addEventListener('pointermove', function (e) {
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    if (!e.target.closest || (viewer && viewer.contains(e.target))) return;
+    var art = e.target.closest('article');
+    if (!art || art.querySelectorAll('video').length < 1) { stopHoverPin(); return; }
+    var media = art.querySelectorAll('video, [data-testid="tweetPhoto"] img, a[href*="/photo/"] img').length;
+    if (media <= 1) { stopHoverPin(); return; }
+    if (!hoverPin || hoverPin.art !== art) {
+      stopHoverPin();
+      hoverPin = { art: art, x: e.clientX, y: e.clientY, timer: 0 };
+      hoverPin.timer = setInterval(function () {
+        if (!hoverPin) return;
+        pinControlsIn(hoverPin.art);
+        var el = document.elementFromPoint(hoverPin.x, hoverPin.y);
+        if (el) el.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: hoverPin.x, clientY: hoverPin.y }));
+      }, 300);
+    }
+    hoverPin.x = e.clientX; hoverPin.y = e.clientY;
+    pinControlsIn(art);
+  }, true);
+  document.addEventListener('pointerout', function (e) {
+    if (hoverPin && e.target.closest && e.target.closest('article') === hoverPin.art &&
+        !(e.relatedTarget && hoverPin.art.contains(e.relatedTarget))) stopHoverPin();
+  }, true);
+
   document.addEventListener('click', function (e) {
     if (composing || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     var art = postOf(e.target);
@@ -3291,6 +3380,26 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     if (!art || (layer && layer.root.contains(art))) return;
     var id = articleStatus(art);
     if (!id) return;
+    // Extend / full screen on a timeline video opens the viewer, never
+    // native fullscreen -- including when X puts the button beside the
+    // player rather than inside it. Inside the viewer itself, X's own
+    // full screen control keeps working.
+    if (!(viewer && viewer.contains(e.target))) {
+      var extendCtl = extendControlOf(e, art);
+      if (extendCtl) {
+        var extendPlayer = playerNearExtend(extendCtl, art);
+        if (extendPlayer) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          var extendScope = extendCtl.closest('article') || art;
+          if (extendScope !== art && !art.contains(extendScope)) extendScope = art;
+          if (!openPhotosFromArticle(extendScope, extendPlayer)) {
+            if (tpl || cache[id]) openSheet(id, art);
+          }
+          return;
+        }
+      }
+    }
     // Photos: soft glass viewer from DOM URLs (no TweetDetail tpl needed).
     // meta/ctrl-click filtered above so X's /photo page still works.
     var photoHit = e.target.closest('[data-testid="tweetPhoto"], [data-testid="videoPlayer"], a[href*="/photo/"], a[href*="/video/"]');
