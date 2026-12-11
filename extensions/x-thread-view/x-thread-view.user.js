@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Thread View
 // @namespace    https://mypack.dev/userscripts
-// @version      0.12.46
+// @version      0.12.47
 // @description  Open posts and nested replies in inset drawers (bottom/left/right), with snap, swipe dismiss, glass, in X's look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -3315,11 +3315,10 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
   }
 
   // Multi-media carousel: X dismisses a hovered video's controls almost
-  // immediately (the carousel wrapper eats the hover state), so extend /
-  // seek / mute are gone before they can be clicked. While the pointer is
-  // over a video in a multi-media post, pin its control bar visible with
-  // inline styles; unpin when the pointer leaves.
-  var pinnedControls = [];
+  // immediately. While the pointer is anywhere over a multi-media post,
+  // keep re-pinning its control bars visible and replay mousemove so X's
+  // own auto-hide timer keeps resetting; stop when the pointer leaves.
+  var pinnedControls = [], hoverPin = null;
   function unpinControls() {
     pinnedControls.forEach(function (n) {
       n.style.removeProperty('opacity');
@@ -3328,44 +3327,47 @@ article.xtv-ad-folded>:not(.xtv-ad-toggle){display:none!important}\
     });
     pinnedControls = [];
   }
-  function pinControlsFor(player, art) {
-    // Wrapper holding this one video (controls may sit beside the player).
-    var wrap = player;
-    for (var n = player.parentNode; n && n !== art; n = n.parentNode) {
-      if (n.querySelectorAll && n.querySelectorAll('video').length === 1) wrap = n;
-      else break;
-    }
-    var btns = wrap.querySelectorAll('[aria-label="Full screen"], [aria-label="Mute"], [aria-label="Unmute"], [aria-label="Settings"], [aria-label="Play"], [aria-label="Pause"]');
-    if (!btns.length) return;
+  function pinControlsIn(art) {
+    var btns = art.querySelectorAll('[aria-label="Full screen"], [aria-label="Mute"], [aria-label="Unmute"], [aria-label="Settings"], [aria-label="Play"], [aria-label="Pause"], [aria-label="Picture-in-Picture"]');
     var seen = new Set(pinnedControls);
     btns.forEach(function (b) {
-      for (var m = b; m && m !== wrap.parentNode; m = m.parentNode) {
+      for (var m = b; m && m !== art; m = m.parentNode) {
         if (m.nodeType !== 1 || !m.style) continue;
         m.style.setProperty('opacity', '1', 'important');
         m.style.setProperty('visibility', 'visible', 'important');
         m.style.setProperty('pointer-events', 'auto', 'important');
         if (!seen.has(m)) { seen.add(m); pinnedControls.push(m); }
-        if (m === wrap) break;
       }
     });
   }
-  document.addEventListener('pointerover', function (e) {
+  function stopHoverPin() {
+    if (hoverPin) { clearInterval(hoverPin.timer); hoverPin = null; }
+    unpinControls();
+  }
+  document.addEventListener('pointermove', function (e) {
     if (e.pointerType && e.pointerType !== 'mouse') return;
-    if (!e.target.closest) return;
-    if (viewer && viewer.contains(e.target)) return;
-    var player = e.target.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]');
-    if (!player) { unpinControls(); return; }
-    var art = player.closest('article');
-    if (!art) return;
-    var media = art.querySelectorAll('video, [data-testid="tweetPhoto"] img').length;
-    if (media > 1) pinControlsFor(player, art);
+    if (!e.target.closest || (viewer && viewer.contains(e.target))) return;
+    var art = e.target.closest('article');
+    if (!art || art.querySelectorAll('video').length < 1) { stopHoverPin(); return; }
+    var media = art.querySelectorAll('video, [data-testid="tweetPhoto"] img, a[href*="/photo/"] img').length;
+    if (media <= 1) { stopHoverPin(); return; }
+    if (!hoverPin || hoverPin.art !== art) {
+      stopHoverPin();
+      hoverPin = { art: art, x: e.clientX, y: e.clientY, timer: 0 };
+      hoverPin.timer = setInterval(function () {
+        if (!hoverPin) return;
+        pinControlsIn(hoverPin.art);
+        var el = document.elementFromPoint(hoverPin.x, hoverPin.y);
+        if (el) el.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: hoverPin.x, clientY: hoverPin.y }));
+      }, 300);
+    }
+    hoverPin.x = e.clientX; hoverPin.y = e.clientY;
+    pinControlsIn(art);
   }, true);
   document.addEventListener('pointerout', function (e) {
-    if (!e.target.closest) return;
-    var player = e.target.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"]');
-    if (player && !(e.relatedTarget && player.contains(e.relatedTarget))) unpinControls();
+    if (hoverPin && e.target.closest && e.target.closest('article') === hoverPin.art &&
+        !(e.relatedTarget && hoverPin.art.contains(e.relatedTarget))) stopHoverPin();
   }, true);
-
 
   document.addEventListener('click', function (e) {
     if (composing || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
